@@ -40,7 +40,7 @@ lint_workflow() {
 		if [[ "$line" =~ ^\ \ ([A-Za-z0-9_-]+):[[:space:]]*(#.*)?$ ]]; then
 			job="${BASH_REMATCH[1]}"
 		fi
-		if [[ "$line" =~ uses:[[:space:]]*([^[:space:]#]+) ]]; then
+		if [[ "$line" =~ ^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*([^[:space:]#]+) ]]; then
 			ref="${BASH_REMATCH[1]}"
 			if [[ "$ref" == ./* || "$ref" == docker://*@sha256:* ]]; then
 				:
@@ -62,7 +62,7 @@ lint_workflow() {
 				rest="${rest#*"$token"}"
 			done
 		fi
-		if [[ "$line" =~ id-token || "$line" =~ write-all ]]; then
+		if [[ "$line" =~ id-token: || "$line" =~ write-all ]]; then
 			if [ "$job" != "finalize" ] || [ "$(basename "$file")" != "release.yml" ] || ! [[ "$line" =~ $grant_ok_re ]]; then
 				fail "$file" "$n" "OIDC/write-all grant outside 'id-token: write' in the finalize job of release.yml (job '${job:-<top level>}')"
 			fi

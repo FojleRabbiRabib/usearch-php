@@ -60,7 +60,7 @@ for f in "${rpms[@]}"; do
 		"$f" >/dev/null
 	sig="$(rpm -qp --qf '%{RSAHEADER:pgpsig}' "$f")"
 	signed_by=""
-	if [[ "$sig" =~ Key\ ID\ ([0-9a-f]{16}) ]] && grep -qx "${BASH_REMATCH[1]}" <<<"$keyids"; then
+	if [[ "$sig" =~ Key\ ID\ ([0-9a-fA-F]{16}) ]] && grep -qx "${BASH_REMATCH[1],,}" <<<"$keyids"; then
 		signed_by="${BASH_REMATCH[1]}"
 	fi
 	[ -n "$signed_by" ] || { echo "FAIL: $f is not signed by a key from RPM_SIGNING_KEY (got: $sig)" >&2; exit 1; }
