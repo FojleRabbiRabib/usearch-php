@@ -390,7 +390,9 @@ jobs:
           done
 
       # GitHub rewrites characters outside this set in an uploaded asset name, so a built
-      # name that contains one would not be the name the publisher later looks for.
+      # name that contains one would not be the name the publisher later looks for. The
+      # shape is also the publisher's admission rule: a name starts with a letter or a
+      # digit, holds at most 128 characters, and never carries "..".
       - name: Assert every asset name survives GitHub unchanged
         shell: bash
         run: |
@@ -398,8 +400,8 @@ jobs:
           bad=0
           for f in build/dist/*; do
             name="$(basename "$f")"
-            if ! [[ "$name" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]]; then
-              echo "FAIL: asset name '$name' would be rewritten by GitHub" >&2
+            if ! [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || [[ "$name" == *..* ]]; then
+              echo "FAIL: asset name '$name' would be rewritten by GitHub or refused by the publisher" >&2
               bad=1
             fi
           done
