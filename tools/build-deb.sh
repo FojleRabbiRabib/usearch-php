@@ -15,7 +15,7 @@
 # Env: KEEP_IMAGE=1 keeps the image after the build.
 #
 # The package version is the PHP_USEARCH_VERSION header with the pkgrel fixed at 1; a
-# prerelease suffix sorts below its final (0.3.0-rc1 becomes 0.3.0~rc1-1). SOURCE_DATE_EPOCH
+# prerelease suffix sorts below its final (0.3.0-rc.1 becomes 0.3.0~rc.1-1). SOURCE_DATE_EPOCH
 # is the HEAD commit time unless set, so equal inputs give byte-identical packages.
 set -euo pipefail
 

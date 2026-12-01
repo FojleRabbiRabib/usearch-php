@@ -16,7 +16,7 @@
 # Env: KEEP_IMAGE=1 keeps the image after the build.
 #
 # The version is the PHP_USEARCH_VERSION header. A final 0.3.0 is Version 0.3.0, Release 1;
-# a prerelease 0.3.0-rc1 is Version 0.3.0, Release 0.1.rc1, so it sorts below its final (an
+# a prerelease 0.3.0-rc.1 is Version 0.3.0, Release 0.1.rc.1, so it sorts below its final (an
 # rpm Version cannot contain a hyphen). SOURCE_DATE_EPOCH is the HEAD commit time unless set.
 set -euo pipefail
 
@@ -62,8 +62,8 @@ fi
 HEADER_VERSION="$(awk -F'"' '/#define PHP_USEARCH_VERSION/ { print $2; exit }' php_usearch.h)"
 [ -n "$HEADER_VERSION" ] || { echo "FAIL: PHP_USEARCH_VERSION not found in php_usearch.h" >&2; exit 1; }
 # One optional prerelease suffix; an rpm Release cannot carry a second hyphen.
-if ! [[ "$HEADER_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]; then
-	echo "FAIL: PHP_USEARCH_VERSION '$HEADER_VERSION' is not X.Y.Z or X.Y.Z-prerelease" >&2
+if ! [[ "$HEADER_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
+	echo "FAIL: PHP_USEARCH_VERSION '$HEADER_VERSION' is not X.Y.Z or X.Y.Z-rc.N (no leading zeros)" >&2
 	exit 1
 fi
 PKG_VERSION="${HEADER_VERSION%%-*}"

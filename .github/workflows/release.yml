@@ -29,8 +29,8 @@ jobs:
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
-          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+[0-9]+)?$ ]]; then
-            echo "FAIL: tag '$tag' is not vX.Y.Z or vX.Y.Z-<word><number>" >&2
+          if ! [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
+            echo "FAIL: tag '$tag' is not vX.Y.Z or vX.Y.Z-rc.N (numbers without leading zeros)" >&2
             exit 1
           fi
           base="${tag#v}"
