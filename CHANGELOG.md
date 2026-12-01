@@ -6,7 +6,7 @@ Git tags carry the plain extension version (`v0.1.0`); each release pairs it wit
 a vendored USearch pin, recorded in the tag message, `php_usearch.h`, and the
 release notes. 0.1.0 vendored USearch 2.26.2.
 
-## [Unreleased]
+## 0.3.0 - 2026-12-01
 
 ### Added
 - Cross-language index-file interoperability gate: `tests/quality/interop.php` and its C++
@@ -38,12 +38,17 @@ release notes. 0.1.0 vendored USearch 2.26.2.
 - Prebuilt glibc binaries are stripped of debug information once, in the EL8 build, before the
   gates run: the PIE zips and bare `.so` shrink, and crash backtraces from them show no symbol
   names.
-- The release workflow refuses a tag that is not `vX.Y.Z` or `vX.Y.Z-<word><number>`, marks
-  `-` tags as prereleases, and creates the release as a draft that it publishes only after
-  every asset is attached and checked; every action and image in the workflows is pinned by
-  commit SHA or digest, and a lint fails the build on any floating reference.
+- The release workflow refuses a tag that is not `vX.Y.Z` or `vX.Y.Z-rc.N` (numbers without
+  leading zeros), marks prerelease tags, and creates the release as a draft that it publishes
+  only after every asset is attached and checked; every asset name must survive GitHub's
+  upload rewriting and match the shape the package repository admits, every action and image
+  in the workflows is pinned by commit SHA or digest, and a lint fails the build on any
+  floating reference.
 - The benchmark drivers (`tools/benchmark.php`, `tools/benchmark-compare.php`) are tracked in
   the repository as development tooling; they remain outside the PECL package manifest.
+- The installation and security guides document the signed apt/dnf package repository flows
+  with the key fingerprint check, and how to verify every release artifact (SHA256SUMS,
+  cosign bundle, rpm signature).
 
 ## 0.2.0 - 2026-10-04
 
