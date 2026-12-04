@@ -28,28 +28,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
-          if ! [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
-            echo "FAIL: tag '$tag' is not vX.Y.Z or vX.Y.Z-rc.N (numbers without leading zeros)" >&2
-            exit 1
-          fi
-          base="${tag#v}"
           ext_version="$(awk -F'"' '/#define PHP_USEARCH_VERSION/ {print $2}' php_usearch.h)"
-          if [ "$base" != "$ext_version" ]; then
-            echo "FAIL: tag $tag base version '$base' != PHP_USEARCH_VERSION '$ext_version'" >&2
-            exit 1
-          fi
+          out="$(tools/check-release-tag.sh "$GITHUB_REF_NAME" "$ext_version")"
+          base="$(sed -n 's/^base=//p' <<<"$out")"
           if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
-            echo "FAIL: tag $tag is not on main" >&2
+            echo "FAIL: tag $GITHUB_REF_NAME is not on main" >&2
             exit 1
           fi
           if ! grep -qE "^## $base( |$|-)" CHANGELOG.md; then
             echo "FAIL: CHANGELOG.md has no '## $base' section; roll [Unreleased] first" >&2
             exit 1
           fi
-          prerelease=false
-          [[ "$tag" == *-* ]] && prerelease=true
-          printf 'base=%s\nprerelease=%s\n' "$base" "$prerelease" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$out" >> "$GITHUB_OUTPUT"
 
       - name: Lint pins and run the tooling unit tests
         shell: bash
@@ -58,6 +48,7 @@ jobs:
           tools/lint-workflow-pins.sh .github/workflows/*.yml tools/el8/Dockerfile tools/deb/Dockerfile tools/rpm/Dockerfile tools/sign/Dockerfile
           tools/test-lint-workflow-pins.sh
           tools/test-check-asset-names.sh
+          tools/test-check-release-tag.sh
 
   build:
     name: Build PHP ${{ matrix.php }} (${{ matrix.arch }})

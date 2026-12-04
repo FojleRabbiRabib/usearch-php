@@ -39,6 +39,7 @@ is reproducible from the pins in `tools/fetch-usearch.sh`.
 | `tools/build-rpm.sh`, `tools/rpm/` | Wraps the EL8-built module in `php-usearch` (Remi base layout) and `php<N>-php-usearch` (Remi versioned layout), never rebuilding it; rpmlint must report a clean run and a second assembly under another umask must be byte-identical |
 | `tools/test-rpm.sh` | Installs the rpm in a clean EL or Fedora container with Remi PHP and runs the lifecycle (install, upgrade keeping an edited ini as `.rpmnew`, erase leaving `.rpmsave`, reinstall); `EXPECT_REFUSE=1` asserts a wrong-PHP package is refused on its ABI requirement |
 | `tools/check-asset-names.sh`, `tools/test-check-asset-names.sh` | Fails when two release assets (across the deb, rpm, module and zip directories) share a name, case-insensitively; the second script is its unit test |
+| `tools/check-release-tag.sh`, `tools/test-check-release-tag.sh` | Validates `vX.Y.Z`, `vX.Y.Z-rc.N`, and `vrehearsal.N` tags against `PHP_USEARCH_VERSION` and emits base/prerelease outputs; the second script is its unit test |
 | `tools/sign-rpm.sh`, `tools/sign/` | Signs the release rpms inside a digest-pinned EL8 image with a key from the environment, only after checking every rpm against the SHA-256 list the build job recorded; `tools/test-sign-rpm.sh` proves it with a throwaway key and verifies on EL8, EL9, EL10 and Fedora |
 | `tools/lint-workflow-pins.sh`, `tools/test-lint-workflow-pins.sh` | Fails on any action not pinned to a commit SHA, any image without a digest, and any `id-token: write` outside the `finalize` job; the second script is its unit test |
 | `tools/gate-hardening.sh` | RELRO, BIND_NOW, non-executable stack, no RPATH; rerun on the stripped module |
@@ -86,7 +87,8 @@ Fashion-MNIST dataset, which `tools/fetch-dataset.sh` fetches and SHA-256-verifi
 gitignored `vendor-data/`; it is never committed.
 
 Changes to the release tooling are verified with `tools/test-lint-workflow-pins.sh`,
-`tools/test-check-asset-names.sh`, `tools/lint-workflow-pins.sh .github/workflows/*.yml tools/*/Dockerfile`,
+`tools/test-check-asset-names.sh`, `tools/test-check-release-tag.sh`,
+`tools/lint-workflow-pins.sh .github/workflows/*.yml tools/*/Dockerfile`,
 `actionlint`, and, for signing, `tools/test-sign-rpm.sh` (a throwaway key, nothing real); package
 changes are verified with `tools/test-deb.sh` and `tools/test-rpm.sh` over the distro matrix.
 

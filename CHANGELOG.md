@@ -38,8 +38,9 @@ release notes. 0.1.0 vendored USearch 2.26.2.
 - Prebuilt glibc binaries are stripped of debug information once, in the EL8 build, before the
   gates run: the PIE zips and bare `.so` shrink, and crash backtraces from them show no symbol
   names.
-- The release workflow refuses a tag that is not `vX.Y.Z` or `vX.Y.Z-rc.N` (numbers without
-  leading zeros), marks prerelease tags, and creates the release as a draft that it publishes
+- The release workflow accepts only `vX.Y.Z`, `vX.Y.Z-rc.N`, and `vrehearsal.N` tags (numbers
+  without leading zeros), marks prerelease and rehearsal tags as prereleases, and creates the
+  release as a draft that it publishes
   only after every asset is attached and checked; every asset name must survive GitHub's
   upload rewriting and match the shape the package repository admits, every action and image
   in the workflows is pinned by commit SHA or digest, and a lint fails the build on any
