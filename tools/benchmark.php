@@ -201,10 +201,12 @@ function ratchetViewFile(): string
             fwrite(STDERR, "FAIL: cannot create a temporary file\n");
             exit(2);
         }
+        // Record before save(): if save() throws, cleanup must still find and
+        // unlink the half-written fixture.
+        ratchetViewFileHolder($path);
         $idx->save($path);
         unset($idx, $vectors);
         gc_collect_cycles();
-        ratchetViewFileHolder($path);
     }
     return $path;
 }
