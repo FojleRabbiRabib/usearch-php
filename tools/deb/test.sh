@@ -28,7 +28,14 @@ check() {
 # be mistaken for the absence of what is being checked.
 absent_module() { local out; out="$(php -m)"; ! grep -qx usearch <<<"$out"; }
 loaded() { local out; out="$(php -m)"; grep -qx usearch <<<"$out"; }
-nothing_left() { local out; out="$(find "$1" -name "$2")"; [ -z "$out" ]; }
+nothing_left() {
+	local out
+	if ! out="$(find "$1" -name "$2")"; then
+		echo "find failed on $1" >&2
+		return 1
+	fi
+	[ -z "$out" ]
+}
 works() {
 	php -r '
 		$idx = new Usearch\Index(["dimensions" => 3, "metric" => Usearch\Metric::L2sq]);

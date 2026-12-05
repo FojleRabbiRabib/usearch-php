@@ -69,6 +69,8 @@ the release notes. 0.1.0 vendored USearch 2.26.2.
 - The interop gate's C++ reference helper links with `-lpthread`: the vendored core's
   read-write locks resolve as weak references that fail to link on some pre-2.34 glibc
   toolchains, while newer glibc folds pthread into libc and masks the gap.
+- The deb lifecycle test refuses to pass when its find-based leftover check cannot run: a
+  missing directory now fails the check loudly instead of being read as "nothing left".
 
 ## 0.2.0 - 2026-10-04
 
