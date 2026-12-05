@@ -141,8 +141,15 @@ if test "$PHP_USEARCH" != "no"; then
           esac
           USEARCH_RT_DIR="$abs_builddir/.usearch-rt"
           mkdir -p "$USEARCH_RT_DIR"
-          echo "INPUT($usearch_a_stdcxx)" > "$USEARCH_RT_DIR/libstdc++.so"
-          echo "INPUT($usearch_a_gcc $usearch_a_gcc_eh)" > "$USEARCH_RT_DIR/libgcc_s.so"
+          dnl GROUP() rather than INPUT(): the archives carry backward references.
+          dnl On aarch64 the unwinder in libgcc_eh.a references the outline-atomic
+          dnl helpers (__aarch64_cas8_acq_rel and siblings) that libgcc.a defines,
+          dnl and INPUT scans its members once in listed order, so the reference
+          dnl appearing from the later archive stayed undefined in the module —
+          dnl invisible at link time, fatal at dlopen. GROUP rescans until the
+          dnl extracted member set is closed and resolves such references.
+          echo "GROUP($usearch_a_stdcxx)" > "$USEARCH_RT_DIR/libstdc++.so"
+          echo "GROUP($usearch_a_gcc $usearch_a_gcc_eh)" > "$USEARCH_RT_DIR/libgcc_s.so"
           usearch_save_LDFLAGS="$LDFLAGS"
           LDFLAGS="$LDFLAGS -L$USEARCH_RT_DIR"
           AC_LANG_PUSH([C++])

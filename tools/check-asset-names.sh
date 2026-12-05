@@ -20,7 +20,7 @@ for dir in "$@"; do
 	# *.phpapi files are build metadata next to the modules, never uploaded. Every build
 	# cell writes its own SHA256SUMS; the release job discards them all and regenerates
 	# one over the final set, so they are not assets.
-	listing="$(find "$dir" -type f ! -name '*.phpapi' ! -name 'SHA256SUMS' -printf '%f\n')"
+	listing="$(find "$dir" -type f ! -name '*.phpapi' ! -name 'SHA256SUMS' | sed 's|.*/||')"
 	names+="${listing}"$'\n'
 done
 

@@ -167,12 +167,28 @@ function timedQueries(Index $idx, array $query, int $reps): float
 }
 
 /**
+ * Shared single-slot holder for the serialized view fixture built by
+ * ratchetViewFile(), so destroyRatchetViewFile() can clean it up without
+ * constructing one.
+ *
+ * @internal
+ */
+function ratchetViewFileHolder(?string $set = null): ?string
+{
+    static $path = null;
+    if (func_num_args() > 0) {
+        $path = $set;
+    }
+    return $path;
+}
+
+/**
  * Serialized 20,000 x 128 index shared by the view/load cases, built once per
  * process.
  */
 function ratchetViewFile(): string
 {
-    static $path = null;
+    $path = ratchetViewFileHolder();
     if ($path === null) {
         $vectors = makeVectors(20000, 128);
         $idx = new Index(['dimensions' => 128, 'metric' => Metric::Cosine, 'connectivity' => 16]);
@@ -181,11 +197,29 @@ function ratchetViewFile(): string
             $idx->add($k, $v);
         }
         $path = tempnam(sys_get_temp_dir(), 'usearch-ratchet-');
+        if ($path === false) {
+            fwrite(STDERR, "FAIL: cannot create a temporary file\n");
+            exit(2);
+        }
         $idx->save($path);
         unset($idx, $vectors);
         gc_collect_cycles();
+        ratchetViewFileHolder($path);
     }
     return $path;
+}
+
+/**
+ * Unlink the serialized view fixture when this process built one — cleanup
+ * must never construct the fixture just to delete it.
+ */
+function destroyRatchetViewFile(): void
+{
+    $path = ratchetViewFileHolder();
+    if ($path !== null) {
+        @unlink($path);
+        ratchetViewFileHolder(null);
+    }
 }
 
 /**
@@ -267,7 +301,7 @@ function runRatchet(bool $record): int
             fwrite(STDERR, 'FAIL: cannot write ' . RATCHET_BASELINE . "\n");
             return 2;
         }
-        @unlink(ratchetViewFile());
+        destroyRatchetViewFile();
         echo 'RATCHET BASELINE RECORDED (' . count(RATCHET_CASES) . " cases)\n";
         return 0;
     }
@@ -358,7 +392,7 @@ function runRatchet(bool $record): int
             );
         }
     }
-    @unlink(ratchetViewFile());
+    destroyRatchetViewFile();
 
     if ($regressions > 0) {
         printf("\nRATCHET FAILED: %d regression(s), %d improved\n", $regressions, $improved);
@@ -383,7 +417,7 @@ function runMeasure(string $case): int
         return 2;
     }
     $cases = [$case => ratchetCase($case)];
-    @unlink(ratchetViewFile());
+    destroyRatchetViewFile();
     echo json_encode([
         'host' => ratchetHost() + ['compiled' => Index::hardwareAccelerationCompiled()],
         'cases' => $cases,

@@ -30,7 +30,11 @@ release notes. 0.1.0 vendored USearch 2.26.2.
 - The C++ runtime (libstdc++ and libgcc) is linked into the module on ELF platforms where the
   static archives exist, so the module depends on the C library only and carries no
   `GLIBCXX`/`CXXABI` version floor; `tools/gate-linkage.sh` asserts it, and `MSHUTDOWN` releases
-  the runtime's one-time exception pool so the memory gate stays leak-free.
+  the runtime's one-time exception pool so the memory gate stays leak-free. The linker shim
+  addresses the archives with GROUP: on aarch64 the libgcc_eh unwinder references the
+  outline-atomic helpers that libgcc.a defines, and an INPUT shim leaves that backward reference
+  undefined — every link-time gate passes while the module fails to load with "undefined symbol:
+  __aarch64_cas8_acq_rel" on EL8 arm64.
 - Prebuilt glibc Linux binaries (PIE archives and bare `.so`) are built in an AlmaLinux 8 image
   (`tools/build-el8.sh`, glibc 2.28, digest-pinned base image, gcc-toolset 14 and Remi PHP)
   instead of on the CI runner, lowering the glibc floor from 2.34 to 2.28. The same build also
@@ -50,6 +54,12 @@ release notes. 0.1.0 vendored USearch 2.26.2.
 - The installation and security guides document the signed apt/dnf package repository flows
   with the key fingerprint check, and how to verify every release artifact (SHA256SUMS,
   cosign bundle, rpm signature).
+- The benchmark and parity measure children no longer construct the shared 20,000 x 128 view
+  fixture during cleanup: cleanup unlinks only a fixture the process built, cutting a non-view
+  measure run from 7.6 s to 1.3 s with byte-identical case metrics.
+- The asset-name collision checker extracts names without GNU find `-printf`, so it runs on
+  BSD find (macOS) like the repository's other developer tools; the listing stays
+  byte-identical, including the case-insensitive collision detection.
 
 ## 0.2.0 - 2026-10-04
 
