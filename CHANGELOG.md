@@ -6,7 +6,7 @@ Git tags carry the plain extension version (`v0.1.0`); each release pairs it wit
 a vendored USearch pin, recorded in the tag message, `php_usearch.h`, and the
 release notes. 0.1.0 vendored USearch 2.26.2.
 
-## [Unreleased]
+## 0.3.0 - 2026-12-01
 
 ### Added
 - Cross-language index-file interoperability gate: `tests/quality/interop.php` and its C++
@@ -19,10 +19,47 @@ release notes. 0.1.0 vendored USearch 2.26.2.
   paths) and gates it against the committed baseline `tests/quality/benchmark-baseline.json`,
   failing past per-metric bands (20% query latency, 25% build rate, 2% memory and footprint)
   and on host-class mismatches; `--record` re-baselines after deliberate improvements.
+- Debian packages (`php<N>-usearch`) and RPM packages for both Remi layouts (`php-usearch`
+  and `php<N>-php-usearch`), built from the same gated EL8 module and reproducible byte for
+  byte, for PHP 8.3, 8.4 and 8.5; the release workflow builds them for x86_64 and arm64. The
+  RPMs are signed in a separate job, and every release asset also gets a cosign bundle.
+  `tools/test-deb.sh` and `tools/test-rpm.sh` install, upgrade, remove and reinstall a package in
+  clean Debian, Ubuntu, EL and Fedora containers.
 
 ### Changed
+- The C++ runtime (libstdc++ and libgcc) is linked into the module on ELF platforms where the
+  static archives exist, so the module depends on the C library only and carries no
+  `GLIBCXX`/`CXXABI` version floor; `tools/gate-linkage.sh` asserts it, and `MSHUTDOWN` releases
+  the runtime's one-time exception pool so the memory gate stays leak-free. The linker shim
+  addresses the archives with GROUP: on aarch64 the libgcc_eh unwinder references the
+  outline-atomic helpers that libgcc.a defines, and an INPUT shim leaves that backward reference
+  undefined — every link-time gate passes while the module fails to load with "undefined symbol:
+  __aarch64_cas8_acq_rel" on EL8 arm64.
+- Prebuilt glibc Linux binaries (PIE archives and bare `.so`) are built in an AlmaLinux 8 image
+  (`tools/build-el8.sh`, glibc 2.28, digest-pinned base image, gcc-toolset 14 and Remi PHP)
+  instead of on the CI runner, lowering the glibc floor from 2.34 to 2.28. The same build also
+  runs the leak, recall and interop gates on the exact bytes that ship.
+- Prebuilt glibc binaries are stripped of debug information once, in the EL8 build, before the
+  gates run: the PIE zips and bare `.so` shrink, and crash backtraces from them show no symbol
+  names.
+- The release workflow accepts only `vX.Y.Z`, `vX.Y.Z-rc.N`, and `vrehearsal.N` tags (numbers
+  without leading zeros), marks prerelease and rehearsal tags as prereleases, and creates the
+  release as a draft that it publishes
+  only after every asset is attached and checked; every asset name must survive GitHub's
+  upload rewriting and match the shape the package repository admits, every action and image
+  in the workflows is pinned by commit SHA or digest, and a lint fails the build on any
+  floating reference.
 - The benchmark drivers (`tools/benchmark.php`, `tools/benchmark-compare.php`) are tracked in
   the repository as development tooling; they remain outside the PECL package manifest.
+- The installation and security guides document the signed apt/dnf package repository flows
+  with the key fingerprint check, and how to verify every release artifact (SHA256SUMS,
+  cosign bundle, rpm signature).
+- The benchmark and parity measure children no longer construct the shared 20,000 x 128 view
+  fixture during cleanup: cleanup unlinks only a fixture the process built, cutting a non-view
+  measure run from 7.6 s to 1.3 s with byte-identical case metrics.
+- The asset-name collision checker extracts names without GNU find `-printf`, so it runs on
+  BSD find (macOS) like the repository's other developer tools; the listing stays
+  byte-identical, including the case-insensitive collision detection.
 
 ## 0.2.0 - 2026-10-04
 

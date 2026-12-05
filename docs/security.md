@@ -39,3 +39,35 @@ treated as **untrusted input** when they originate from callers or disk.
   which tracks Zend MM only and is blind to the C++ allocator.
 - Limit max capacity on public endpoints: reject user requests asking for unbounded `count` or
   oversized `capacity` values.
+
+---
+
+## 4. Verifying release artifacts
+
+Every release carries `SHA256SUMS` over all assets and a cosign bundle per asset; every RPM
+carries a signature by the release's RPM signing key.
+
+- **Checksums:** `sha256sum -c SHA256SUMS` in the release's asset list.
+- **Origin:** each asset is keyless-signed by the release workflow itself, so the signature
+  names the exact workflow, repository, and tag. Verify:
+
+  ```bash
+  cosign verify-blob --bundle <file>.bundle \
+    --certificate-identity \
+    https://github.com/FojleRabbiRabib/usearch-php/.github/workflows/release.yml@refs/tags/<tag> \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    <file>
+  ```
+
+  A bundle from any other workflow, tag, or repository fails; so does one changed byte.
+- **RPM signature:** `rpmkeys --checksig <package>.rpm` must print `digests signatures OK`.
+
+Installed through the package repository, the same guarantees apply automatically: apt
+verifies the signed repository metadata (`InRelease`) and every package hash against it;
+dnf verifies the metadata (`repo_gpgcheck=1`) and every package signature (`gpgcheck=1`)
+against the key the keyring package installs. The first repository download is trust on
+first use — compare the fingerprint the setup prints with the one published in the
+repository documentation before trusting it. Repository signing subkeys expire yearly and
+rotate with an overlap window that ships in a keyring update first; apt rejects repository
+metadata older than its `Valid-Until`, while dnf keeps trusting the last metadata it
+fetched, which is why the repository re-signs at least every two days.
