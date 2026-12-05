@@ -12,7 +12,8 @@
 extern zend_module_entry usearch_module_entry;
 #define phpext_usearch_ptr &usearch_module_entry
 
-/* Release version: semver, with a -rc.N suffix on prereleases; it must equal the release tag. */
+/* Release version: semver, with a -rc.N suffix on prereleases; release and rc
+ * tags must match it, while a rehearsal tag carries no version. */
 #define PHP_USEARCH_VERSION "0.3.0"
 #define PHP_USEARCH_EXTNAME "usearch"
 

@@ -2,16 +2,18 @@
 
 All notable changes to `usearch-php` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-Git tags carry the plain extension version (`v0.1.0`); each release pairs it with
-a vendored USearch pin, recorded in the tag message, `php_usearch.h`, and the
-release notes. 0.1.0 vendored USearch 2.26.2.
+Release tags carry the plain extension version (`v0.1.0`), prereleases append
+`-rc.N`, and rehearsal tags use `vrehearsal.N`; each release pairs the version
+with a vendored USearch pin, recorded in the tag message, `php_usearch.h`, and
+the release notes. 0.1.0 vendored USearch 2.26.2.
 
 ## 0.3.0 - 2026-12-01
 
 ### Added
 - Cross-language index-file interoperability gate: `tests/quality/interop.php` and its C++
   reference helper `tests/quality/interop_cpp.cpp` verify bidirectional binary serialization
-  and search fidelity across 9 configurations (Cosine F32/F16/I8, L2sq F32, Ip F32, Hamming B1,
+  and search fidelity across 10 configurations (Cosine F32/F16/BF16/I8, L2sq F32, Ip F32,
+  Hamming B1,
   Haversine F32, tombstones/deletions, empty index) and in-memory buffer variants
   (`saveBuffer`/`loadBuffer`/`viewBuffer`/`metadataBuffer`) against upstream USearch (C++ and Python).
 - Benchmark regression ratchet: `tools/benchmark.php ratchet` measures a fixed deterministic
@@ -44,8 +46,8 @@ release notes. 0.1.0 vendored USearch 2.26.2.
   names.
 - The release workflow accepts only `vX.Y.Z`, `vX.Y.Z-rc.N`, and `vrehearsal.N` tags (numbers
   without leading zeros), marks prerelease and rehearsal tags as prereleases, and creates the
-  release as a draft that it publishes
-  only after every asset is attached and checked; every asset name must survive GitHub's
+  release as a draft that it publishes only after every asset is attached and checked; every
+  asset name must survive GitHub's
   upload rewriting and match the shape the package repository admits, every action and image
   in the workflows is pinned by commit SHA or digest, and a lint fails the build on any
   floating reference.
@@ -60,6 +62,13 @@ release notes. 0.1.0 vendored USearch 2.26.2.
 - The asset-name collision checker extracts names without GNU find `-printf`, so it runs on
   BSD find (macOS) like the repository's other developer tools; the listing stays
   byte-identical, including the case-insensitive collision detection.
+- Vendored sources compile with `-fno-strict-aliasing`: NumKong's native `nk_f16_t` is `__fp16`
+  on aarch64 and USearch's scalar wrappers reach it through a `std::uint16_t const*` pun that
+  GCC 14 at `-O2` folds to a constant zero — every F16 `get()` returned all-zero coordinates on
+  arm64 while search stayed correct. Our own translation units keep strict aliasing.
+- The interop gate's C++ reference helper links with `-lpthread`: the vendored core's
+  read-write locks resolve as weak references that fail to link on some pre-2.34 glibc
+  toolchains, while newer glibc folds pthread into libc and masks the gap.
 
 ## 0.2.0 - 2026-10-04
 

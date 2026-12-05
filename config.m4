@@ -195,7 +195,14 @@ namespace __gnu_cxx { void __freeres(); }]],
   dnl whatever CPU loads it, and the extension itself stays at the x86-64 base
   dnl ISA. Rejecting an unsupported target yields `-DNK_TARGET_X=0`, which
   dnl compiles the kernel out rather than breaking the build.
-  USEARCH_ISA_DEFS="-DUSEARCH_USE_NUMKONG=1 -DNK_DYNAMIC_DISPATCH=1"
+  dnl `-fno-strict-aliasing` covers the vendored compilations only: NumKong's
+  dnl native `nk_f16_t` is `__fp16` on aarch64, and USearch's scalar wrappers
+  dnl (index_plugins.hpp `f16_to_f32` and friends) reach it through a
+  dnl `std::uint16_t const*` pun. GCC 14 at -O2 folds that incompatible-lvalue
+  dnl access to a constant zero, so every F16 `get()` on arm64 returned zeros
+  dnl while search stayed correct. Our own translation units keep strict
+  dnl aliasing; only the vendored sources, which pun by design, lose it.
+  USEARCH_ISA_DEFS="-DUSEARCH_USE_NUMKONG=1 -DNK_DYNAMIC_DISPATCH=1 -fno-strict-aliasing"
   USEARCH_ISA_ENABLED=""
   usearch_save_CFLAGS="$CFLAGS"
   for usearch_isa in \
