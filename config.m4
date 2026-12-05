@@ -36,7 +36,7 @@ if test "$PHP_USEARCH" != "no"; then
   dnl USearch's C++ core is C++11 at minimum and takes advantage of later
   dnl standards where available; ask for C++17 and let the macro fall back.
   PHP_REQUIRE_CXX()
-  PHP_CXX_COMPILE_STDCXX([17], [mandatory])
+  PHP_CXX_COMPILE_STDCXX([17], [mandatory], [USEARCH_CXX_STANDARD])
 
   dnl Headers: the extension's own bridge header, the upstream C API, and the
   dnl two dependency include roots the core pulls in.
@@ -107,7 +107,7 @@ if test "$PHP_USEARCH" != "no"; then
   dnl slash stripped (`cut -c 2-`), leaving an unroutable relative build dir.
   dnl `.` is the quoted form of the in-tree convention: ac_srcdir becomes
   dnl `$abs_srcdir/.`/ and ac_bdir `./`, which both resolve correctly.
-  USEARCH_BRIDGE_FLAGS="-std=c++17 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-maybe-uninitialized -Wno-unknown-pragmas"
+  USEARCH_BRIDGE_FLAGS="$USEARCH_CXX_STANDARD -Wall -Wextra -Werror -Wno-unused-parameter -Wno-maybe-uninitialized -Wno-unknown-pragmas"
 
   dnl Link the GCC C++ runtime into the module where its static archives exist, so
   dnl the module needs neither libstdc++ nor libgcc_s on the target host and carries

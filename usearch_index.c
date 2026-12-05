@@ -127,6 +127,9 @@ PHP_METHOD(Usearch_Index, __construct)
 				if (usearch_metric_from_zval(val, &m) == FAILURE) {
 					return;
 				}
+				if (usearch_validate_metric_kind(m, false) == FAILURE) {
+					return;
+				}
 				opts.metric_kind = (usearch_metric_kind_t)m;
 			} else if (zend_string_equals_literal(key, "quantization")) {
 				zend_long q;
@@ -493,6 +496,9 @@ PHP_METHOD(Usearch_Index, exactSearch)
 	ZEND_PARSE_PARAMETERS_END();
 
 	if (usearch_metric_from_zval(zv_metric, &m) == FAILURE) {
+		return;
+	}
+	if (usearch_validate_metric_kind(m, false) == FAILURE) {
 		return;
 	}
 	if (count <= 0) {
@@ -1298,26 +1304,31 @@ PHP_METHOD(Usearch_Index, changeMetric)
 	if (usearch_reject_if_immutable(intern) == FAILURE) {
 		return;
 	}
-
 	ZEND_PARSE_PARAMETERS_START(1, 2)
 	Z_PARAM_ZVAL(zv_metric)
 	Z_PARAM_OPTIONAL
 	Z_PARAM_ZVAL_OR_NULL(zv_kind)
 	ZEND_PARSE_PARAMETERS_END();
-
 	if (zend_is_callable(zv_metric, 0, NULL)) {
 		/* Custom distance: upstream wraps the function pointer and the state
 		 * into one stateful metric and invokes fn(a, b, state). The `kind`
 		 * only labels serialization; 0 (unknown) is the honest default, and
 		 * the callable itself can never be serialized. */
-		php_usearch_metric_state *st = (php_usearch_metric_state *)emalloc(sizeof(*st));
 		zend_long kind = 0;
+		php_usearch_metric_state *st;
 		size_t dims;
-		memset(st, 0, sizeof(*st));
-		if (zv_kind != NULL && Z_TYPE_P(zv_kind) != IS_NULL && usearch_metric_from_zval(zv_kind, &kind) == FAILURE) {
-			efree(st);
+
+		if (zv_kind != NULL && Z_TYPE_P(zv_kind) != IS_NULL) {
+			if (usearch_metric_from_zval(zv_kind, &kind) == FAILURE) {
+				return;
+			}
+		}
+		if (usearch_validate_metric_kind(kind, true) == FAILURE) {
 			return;
 		}
+
+		st = (php_usearch_metric_state *)emalloc(sizeof(*st));
+		memset(st, 0, sizeof(*st));
 		if (!zend_is_callable_ex(zv_metric, NULL, 0, NULL, &st->fcc, NULL)) {
 			efree(st);
 			usearch_throw("metric callable could not be resolved");
@@ -1360,6 +1371,9 @@ PHP_METHOD(Usearch_Index, changeMetric)
 	}
 
 	if (usearch_metric_from_zval(zv_metric, &m) == FAILURE) {
+		return;
+	}
+	if (usearch_validate_metric_kind(m, false) == FAILURE) {
 		return;
 	}
 

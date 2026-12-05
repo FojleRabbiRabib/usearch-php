@@ -44,6 +44,8 @@ void usearch_vector_out(const float *data, size_t dimensions, zval *return_value
 
 /* Resolve the enum-or-int argument to a Metric / Scalar case value. */
 zend_result usearch_metric_from_zval(zval *zv, zend_long *out);
+/* Validate a decoded kind; allow_unknown is reserved for custom callback labels. */
+zend_result usearch_validate_metric_kind(zend_long value, bool allow_unknown);
 zend_result usearch_scalar_from_zval(zval *zv, zend_long *out);
 
 /* Haversine is the one metric upstream allows to be created without an explicit

@@ -253,9 +253,12 @@ Contracts of a custom metric:
 - A throw inside it aborts the operation and propagates; the index stays usable.
 - It must not mutate the index (raises `Usearch\Exception`) and must not re-enter it (measuring or
   searching the same index from inside its own callback raises).
-- `$kind` labels the metric for serialization; the honest value for a custom callable is the
-  default `0` (unknown). The callable itself is **runtime-only**: it is never serialized, so an
-  index moved through `save()`/`loadBuffer()` must install its metric again after loading.
+- For a callable, `$kind` labels the metric for serialization; it does not select or replace
+  the callback implementation. It accepts `0` (unknown) or a built-in metric kind `1`–`10`.
+  Constructor, built-in `changeMetric()` and `exactSearch()` require a built-in kind in the `1`–`10` range, subject to the metric/scalar support matrix above.
+- Invalid integer kinds raise `ValueError` before any USearch call. The callable itself is
+  **runtime-only**: it is never serialized, so an index moved through `save()`/`loadBuffer()`
+  must install its metric again after loading.
 
 ### `distance(array|string $a, array|string $b): float`
 Distance between two vectors under this index's metric.
@@ -285,7 +288,7 @@ The SIMD instruction set this build targets, and the best one this host can exec
 
 | Exception | Raised when |
 |---|---|
-| `ValueError` | Unknown option key; non-positive `dimensions`; vector length ≠ `dimensions`; non-positive `count`; negative `capacity`/`expansion`/`threads`. |
+| `ValueError` | Unknown option key; unsupported metric kind for the selected operation; non-positive `dimensions`; vector length ≠ `dimensions`; non-positive `count`; negative `capacity`/`expansion`/`threads`. |
 | `TypeError` | A vector component is not int/float; a vector is neither array nor string; `metric`/`quantization` is neither the enum nor an int. |
 | `Usearch\Exception` | Upstream failure: corrupt/truncated index file, unreadable path, metric/quantization mismatch, or a mutation attempted on a read-only `view()`. |
 

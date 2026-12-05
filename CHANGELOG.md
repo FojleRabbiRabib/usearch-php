@@ -7,6 +7,11 @@ Release tags carry the plain extension version (`v0.1.0`), prereleases append
 with a vendored USearch pin, recorded in the tag message, `php_usearch.h`, and
 the release notes. 0.1.0 vendored USearch 2.26.2.
 
+## [Unreleased]
+
+### Fixed
+- Reject unsupported built-in metric kinds before they reach USearch; reserve kind `0` for custom callback serialization labels.
+
 ## 0.3.0 - 2026-12-01
 
 ### Added

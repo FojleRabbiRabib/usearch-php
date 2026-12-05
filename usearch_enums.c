@@ -82,6 +82,40 @@ zend_result usearch_metric_from_zval(zval *zv, zend_long *out)
 	return FAILURE;
 }
 
+/* Unknown kind 0 is reserved for custom callback serialization labels. */
+zend_result usearch_validate_metric_kind(zend_long value, bool allow_unknown)
+{
+	switch (value) {
+	case usearch_metric_cos_k:
+	case usearch_metric_ip_k:
+	case usearch_metric_l2sq_k:
+	case usearch_metric_haversine_k:
+	case usearch_metric_divergence_k:
+	case usearch_metric_pearson_k:
+	case usearch_metric_jaccard_k:
+	case usearch_metric_hamming_k:
+	case usearch_metric_tanimoto_k:
+	case usearch_metric_sorensen_k:
+		return SUCCESS;
+	case usearch_metric_unknown_k:
+		if (allow_unknown) {
+			return SUCCESS;
+		}
+		break;
+	default:
+		break;
+	}
+
+	if (allow_unknown) {
+		zend_throw_error(zend_ce_value_error,
+						 "custom metric kind must be 0 or a supported built-in metric kind (1 through 10)");
+	} else {
+		zend_throw_error(zend_ce_value_error,
+						 "metric must be a supported built-in metric kind (1 through 10)");
+	}
+	return FAILURE;
+}
+
 zend_result usearch_scalar_from_zval(zval *zv, zend_long *out)
 {
 	if (Z_TYPE_P(zv) == IS_LONG) {
