@@ -30,6 +30,12 @@ extern zend_class_entry *usearch_ce_exception;
 extern zend_class_entry *usearch_ce_metric;
 extern zend_class_entry *usearch_ce_scalar;
 
+typedef enum {
+	USEARCH_METRIC_BUILTIN,
+	USEARCH_METRIC_CUSTOM_READY,
+	USEARCH_METRIC_CUSTOM_PENDING
+} usearch_metric_binding;
+
 /* The live index handle. usearch_index_t is an opaque void* owned by the core.
  * read_only is set on indexes opened via view() to prevent SIGSEGV on mmap.
  * metric_kind is retained because upstream exposes no getter for it, and
@@ -50,6 +56,7 @@ typedef struct _usearch_index_object {
 	bool read_only;
 	bool searching;
 	bool computing_metric;
+	usearch_metric_binding metric_binding;
 	zend_long metric_kind;
 	zend_long scalar_kind;
 	zend_long threads_add;

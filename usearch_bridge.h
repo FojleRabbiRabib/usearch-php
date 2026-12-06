@@ -13,6 +13,10 @@ extern "C" {
 
 #include "usearch.h"
 
+usearch_index_t usearch_php_empty_index(void);
+void usearch_php_index_kinds(usearch_index_t index, usearch_metric_kind_t *metric, usearch_scalar_kind_t *scalar);
+void usearch_php_save_custom(usearch_index_t index, char const *path, void *buffer, size_t length, usearch_error_t *error);
+
 /**
  * Number of bytes a vector of `dimensions` values occupies in the given scalar
  * format. Needed because the formats are not a fixed stride: the bit-packed

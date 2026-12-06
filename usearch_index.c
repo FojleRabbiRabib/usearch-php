@@ -21,6 +21,7 @@ static zend_object *usearch_index_create_object(zend_class_entry *ce)
 	intern->read_only = false;
 	intern->searching = false;
 	intern->computing_metric = false;
+	intern->metric_binding = USEARCH_METRIC_BUILTIN;
 	intern->metric_kind = usearch_metric_cos_k;
 	intern->scalar_kind = usearch_scalar_f32_k;
 	intern->threads_add = 0;
@@ -80,6 +81,14 @@ void *usearch_index_require_handle(usearch_index_object *intern)
 /* -------------------------------------------------------------------------
  * Public methods
  * ------------------------------------------------------------------------- */
+
+static zend_result usearch_index_require_metric(usearch_index_object *intern)
+{
+	if (intern->metric_binding == USEARCH_METRIC_CUSTOM_PENDING) {
+		return usearch_throw("index requires a custom metric callback; install it with changeMetric()");
+	}
+	return SUCCESS;
+}
 
 PHP_METHOD(Usearch_Index, __construct)
 {
@@ -175,6 +184,7 @@ PHP_METHOD(Usearch_Index, __construct)
 		intern->handle = NULL;
 		return;
 	}
+	intern->metric_binding = USEARCH_METRIC_BUILTIN;
 	intern->metric_kind = (zend_long)opts.metric_kind;
 	intern->scalar_kind = (zend_long)opts.quantization;
 }
@@ -183,7 +193,6 @@ PHP_METHOD(Usearch_Index, add)
 {
 	(void)return_value; /* void method */
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	zend_long key;
 	zval *zv_vector;
 	float *data;
@@ -191,17 +200,22 @@ PHP_METHOD(Usearch_Index, add)
 	usearch_error_t error = NULL;
 	size_t dims;
 
-	if (handle == NULL) {
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+	Z_PARAM_LONG(key)
+	Z_PARAM_ZVAL(zv_vector)
+	ZEND_PARSE_PARAMETERS_END();
+
+	if (EG(exception)) {
+		return;
+	}
+
+	void *handle = usearch_index_require_handle(intern);
+	if (handle == NULL || usearch_index_require_metric(intern) == FAILURE) {
 		return;
 	}
 	if (usearch_reject_if_immutable(intern) == FAILURE) {
 		return;
 	}
-
-	ZEND_PARSE_PARAMETERS_START(2, 2)
-	Z_PARAM_LONG(key)
-	Z_PARAM_ZVAL(zv_vector)
-	ZEND_PARSE_PARAMETERS_END();
 
 	dims = usearch_effective_dims(handle, intern->metric_kind, &error);
 	if (usearch_check_error(&error) == FAILURE) {
@@ -250,7 +264,6 @@ PHP_METHOD(Usearch_Index, add)
 PHP_METHOD(Usearch_Index, search)
 {
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	zval *zv_query;
 	zend_long count = 10;
 	float *data;
@@ -260,15 +273,20 @@ PHP_METHOD(Usearch_Index, search)
 	usearch_key_t *keys;
 	usearch_distance_t *distances;
 
-	if (handle == NULL) {
-		return;
-	}
-
 	ZEND_PARSE_PARAMETERS_START(1, 2)
 	Z_PARAM_ZVAL(zv_query)
 	Z_PARAM_OPTIONAL
 	Z_PARAM_LONG(count)
 	ZEND_PARSE_PARAMETERS_END();
+
+	if (EG(exception)) {
+		return;
+	}
+
+	void *handle = usearch_index_require_handle(intern);
+	if (handle == NULL || usearch_index_require_metric(intern) == FAILURE) {
+		return;
+	}
 
 	if (count <= 0) {
 		zend_throw_error(zend_ce_value_error, "count must be a positive integer");
@@ -376,7 +394,6 @@ static int php_usearch_filter_trampoline(usearch_key_t key, void *state)
 PHP_METHOD(Usearch_Index, filteredSearch)
 {
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	zval *zv_query;
 	zend_fcall_info fci;
 	zend_fcall_info_cache fcc;
@@ -389,16 +406,21 @@ PHP_METHOD(Usearch_Index, filteredSearch)
 	usearch_key_t *keys;
 	usearch_distance_t *distances;
 
-	if (handle == NULL) {
-		return;
-	}
-
 	ZEND_PARSE_PARAMETERS_START(2, 3)
 	Z_PARAM_ZVAL(zv_query)
 	Z_PARAM_FUNC(fci, fcc)
 	Z_PARAM_OPTIONAL
 	Z_PARAM_LONG(count)
 	ZEND_PARSE_PARAMETERS_END();
+
+	if (EG(exception)) {
+		return;
+	}
+
+	void *handle = usearch_index_require_handle(intern);
+	if (handle == NULL || usearch_index_require_metric(intern) == FAILURE) {
+		return;
+	}
 
 	if (count <= 0) {
 		zend_throw_error(zend_ce_value_error, "count must be a positive integer");
@@ -601,19 +623,23 @@ PHP_METHOD(Usearch_Index, exactSearch)
 PHP_METHOD(Usearch_Index, get)
 {
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	zend_long key;
 	usearch_error_t error = NULL;
 	size_t dims, recovered;
 	float *data;
 
-	if (handle == NULL) {
-		return;
-	}
-
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 	Z_PARAM_LONG(key)
 	ZEND_PARSE_PARAMETERS_END();
+
+	if (EG(exception)) {
+		return;
+	}
+
+	void *handle = usearch_index_require_handle(intern);
+	if (handle == NULL) {
+		return;
+	}
 
 	if (!usearch_contains((usearch_index_t)handle, (usearch_key_t)key, &error)) {
 		if (usearch_check_error(&error) == FAILURE) {
@@ -643,18 +669,22 @@ PHP_METHOD(Usearch_Index, get)
 PHP_METHOD(Usearch_Index, contains)
 {
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	zend_long key;
 	usearch_error_t error = NULL;
 	bool res;
 
-	if (handle == NULL) {
-		return;
-	}
-
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 	Z_PARAM_LONG(key)
 	ZEND_PARSE_PARAMETERS_END();
+
+	if (EG(exception)) {
+		return;
+	}
+
+	void *handle = usearch_index_require_handle(intern);
+	if (handle == NULL) {
+		return;
+	}
 
 	res = usearch_contains((usearch_index_t)handle, (usearch_key_t)key, &error);
 	if (usearch_check_error(&error) == FAILURE) {
@@ -666,18 +696,22 @@ PHP_METHOD(Usearch_Index, contains)
 PHP_METHOD(Usearch_Index, count)
 {
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	zend_long key;
 	usearch_error_t error = NULL;
 	size_t c;
 
-	if (handle == NULL) {
-		return;
-	}
-
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 	Z_PARAM_LONG(key)
 	ZEND_PARSE_PARAMETERS_END();
+
+	if (EG(exception)) {
+		return;
+	}
+
+	void *handle = usearch_index_require_handle(intern);
+	if (handle == NULL) {
+		return;
+	}
 
 	c = usearch_count((usearch_index_t)handle, (usearch_key_t)key, &error);
 	if (usearch_check_error(&error) == FAILURE) {
@@ -689,21 +723,25 @@ PHP_METHOD(Usearch_Index, count)
 PHP_METHOD(Usearch_Index, remove)
 {
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	zend_long key;
 	usearch_error_t error = NULL;
 	size_t removed;
 
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+	Z_PARAM_LONG(key)
+	ZEND_PARSE_PARAMETERS_END();
+
+	if (EG(exception)) {
+		return;
+	}
+
+	void *handle = usearch_index_require_handle(intern);
 	if (handle == NULL) {
 		return;
 	}
 	if (usearch_reject_if_immutable(intern) == FAILURE) {
 		return;
 	}
-
-	ZEND_PARSE_PARAMETERS_START(1, 1)
-	Z_PARAM_LONG(key)
-	ZEND_PARSE_PARAMETERS_END();
 
 	removed = usearch_remove((usearch_index_t)handle, (usearch_key_t)key, &error);
 	if (usearch_check_error(&error) == FAILURE) {
@@ -715,22 +753,26 @@ PHP_METHOD(Usearch_Index, remove)
 PHP_METHOD(Usearch_Index, rename)
 {
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	zend_long from, to;
 	usearch_error_t error = NULL;
 	size_t renamed;
 
+	ZEND_PARSE_PARAMETERS_START(2, 2)
+	Z_PARAM_LONG(from)
+	Z_PARAM_LONG(to)
+	ZEND_PARSE_PARAMETERS_END();
+
+	if (EG(exception)) {
+		return;
+	}
+
+	void *handle = usearch_index_require_handle(intern);
 	if (handle == NULL) {
 		return;
 	}
 	if (usearch_reject_if_immutable(intern) == FAILURE) {
 		return;
 	}
-
-	ZEND_PARSE_PARAMETERS_START(2, 2)
-	Z_PARAM_LONG(from)
-	Z_PARAM_LONG(to)
-	ZEND_PARSE_PARAMETERS_END();
 
 	renamed = usearch_rename((usearch_index_t)handle, (usearch_key_t)from, (usearch_key_t)to, &error);
 	if (usearch_check_error(&error) == FAILURE) {
@@ -763,20 +805,24 @@ PHP_METHOD(Usearch_Index, reserve)
 {
 	(void)return_value; /* void method */
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	zend_long cap;
 	usearch_error_t error = NULL;
 
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+	Z_PARAM_LONG(cap)
+	ZEND_PARSE_PARAMETERS_END();
+
+	if (EG(exception)) {
+		return;
+	}
+
+	void *handle = usearch_index_require_handle(intern);
 	if (handle == NULL) {
 		return;
 	}
 	if (usearch_reject_if_immutable(intern) == FAILURE) {
 		return;
 	}
-
-	ZEND_PARSE_PARAMETERS_START(1, 1)
-	Z_PARAM_LONG(cap)
-	ZEND_PARSE_PARAMETERS_END();
 
 	if (cap < 0) {
 		zend_throw_error(zend_ce_value_error, "capacity must be non-negative");
@@ -791,20 +837,28 @@ PHP_METHOD(Usearch_Index, save)
 {
 	(void)return_value; /* void method */
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	char *path;
 	size_t path_len;
 	usearch_error_t error = NULL;
-
-	if (handle == NULL) {
-		return;
-	}
 
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 	Z_PARAM_PATH(path, path_len)
 	ZEND_PARSE_PARAMETERS_END();
 
-	usearch_save((usearch_index_t)handle, path, &error);
+	if (EG(exception)) {
+		return;
+	}
+
+	void *handle = usearch_index_require_handle(intern);
+	if (handle == NULL) {
+		return;
+	}
+
+	if (intern->metric_binding == USEARCH_METRIC_BUILTIN) {
+		usearch_save((usearch_index_t)handle, path, &error);
+	} else {
+		usearch_php_save_custom((usearch_index_t)handle, path, NULL, 0, &error);
+	}
 	usearch_check_error(&error);
 }
 
@@ -826,7 +880,11 @@ PHP_METHOD(Usearch_Index, saveBuffer)
 		return;
 	}
 	out = zend_string_alloc(length, 0);
-	usearch_save_buffer((usearch_index_t)handle, ZSTR_VAL(out), ZSTR_LEN(out), &error);
+	if (intern->metric_binding == USEARCH_METRIC_BUILTIN) {
+		usearch_save_buffer((usearch_index_t)handle, ZSTR_VAL(out), ZSTR_LEN(out), &error);
+	} else {
+		usearch_php_save_custom((usearch_index_t)handle, NULL, ZSTR_VAL(out), ZSTR_LEN(out), &error);
+	}
 	if (usearch_check_error(&error) == FAILURE) {
 		zend_string_efree(out);
 		return;
@@ -834,173 +892,160 @@ PHP_METHOD(Usearch_Index, saveBuffer)
 	RETURN_STR(out);
 }
 
+static void usearch_index_restore(usearch_index_object *intern, const char *path, const char *buffer, size_t length,
+								  bool view)
+{
+	usearch_error_t error = NULL;
+	usearch_metric_kind_t metric;
+	usearch_scalar_kind_t scalar;
+	zend_string *owned = NULL;
+	usearch_index_t replacement;
+	usearch_index_t previous;
+	void *previous_metric;
+	zend_string *previous_buffer;
+
+	if (path == NULL && length == 0) {
+		usearch_throw("cannot restore an index from an empty buffer");
+		return;
+	}
+	replacement = usearch_php_empty_index();
+	if (replacement == NULL) {
+		usearch_throw("could not allocate an index for restore");
+		return;
+	}
+	if (path != NULL) {
+		if (view) {
+			usearch_view(replacement, path, &error);
+		} else {
+			usearch_load(replacement, path, &error);
+		}
+	} else if (view) {
+		owned = zend_string_init(buffer, length, 0);
+		usearch_view_buffer(replacement, ZSTR_VAL(owned), length, &error);
+	} else {
+		usearch_load_buffer(replacement, buffer, length, &error);
+	}
+	if (error == NULL) {
+		usearch_php_index_kinds(replacement, &metric, &scalar);
+		if (view && metric == usearch_metric_unknown_k) {
+			error = "cannot view an index that requires a custom metric callback";
+		}
+	}
+	if (usearch_check_error(&error) == FAILURE) {
+		usearch_free(replacement, &error);
+		if (owned != NULL) {
+			zend_string_release(owned);
+		}
+		return;
+	}
+
+	previous = intern->handle;
+	previous_buffer = intern->view_buffer;
+	previous_metric = intern->metric_state;
+	intern->handle = replacement;
+	intern->read_only = view;
+	intern->metric_kind = metric;
+	intern->scalar_kind = scalar;
+	intern->metric_binding = metric == usearch_metric_unknown_k ? USEARCH_METRIC_CUSTOM_PENDING : USEARCH_METRIC_BUILTIN;
+	intern->threads_add = 0;
+	intern->threads_search = 0;
+	intern->view_buffer = owned;
+	intern->metric_state = NULL;
+
+	/* A callable destructor can re-enter PHP, so retire it after publishing the new state. */
+	usearch_free(previous, &error);
+	if (previous_buffer != NULL) {
+		zend_string_release(previous_buffer);
+	}
+	php_usearch_metric_state_free(previous_metric);
+}
+
 PHP_METHOD(Usearch_Index, load)
 {
 	(void)return_value; /* void method */
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	char *path;
 	size_t path_len;
-	usearch_error_t error = NULL;
-
-	if (handle == NULL) {
-		return;
-	}
-	if (usearch_reject_if_immutable(intern) == FAILURE) {
-		return;
-	}
 
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 	Z_PARAM_PATH(path, path_len)
 	ZEND_PARSE_PARAMETERS_END();
 
-	usearch_load((usearch_index_t)handle, path, &error);
-	if (usearch_check_error(&error) == SUCCESS) {
-		usearch_init_options_t stored;
-		intern->read_only = false;
-		/* The loaded handle's budgets come from the file, not from anything
-		 * this object set, and upstream exposes no getter to re-read them.
-		 * Reset the retained readback to 0 ("unset by this object") so it
-		 * cannot keep reporting a value the new handle does not have. */
-		intern->threads_add = 0;
-		intern->threads_search = 0;
-		/* A loaded index carries its own metric, which need not match the one
-		 * this object was constructed with. Re-read it so distance() keeps
-		 * agreeing with search() after a reload. */
-		memset(&stored, 0, sizeof(stored));
-		usearch_metadata(path, &stored, &error);
-		if (usearch_check_error(&error) == SUCCESS) {
-			intern->metric_kind = (zend_long)stored.metric_kind;
-			intern->scalar_kind = (zend_long)stored.quantization;
-		}
+	if (EG(exception)) {
+		return;
 	}
+
+	if (usearch_index_require_handle(intern) == NULL || usearch_reject_if_immutable(intern) == FAILURE) {
+		return;
+	}
+
+	usearch_index_restore(intern, path, NULL, 0, false);
 }
 
 PHP_METHOD(Usearch_Index, loadBuffer)
 {
 	(void)return_value; /* void method */
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	char *buffer;
 	size_t buffer_len;
-	usearch_error_t error = NULL;
-
-	if (handle == NULL) {
-		return;
-	}
-	if (usearch_reject_if_immutable(intern) == FAILURE) {
-		return;
-	}
 
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 	Z_PARAM_STRING(buffer, buffer_len)
 	ZEND_PARSE_PARAMETERS_END();
 
-	usearch_load_buffer((usearch_index_t)handle, buffer, buffer_len, &error);
-	if (usearch_check_error(&error) == SUCCESS) {
-		usearch_init_options_t stored;
-		/* Same post-load bookkeeping as load(): the buffer's budgets came
-		 * from whoever serialized it, and its metric and quantization are
-		 * authoritative for distance()/search() agreement. */
-		intern->read_only = false;
-		intern->threads_add = 0;
-		intern->threads_search = 0;
-		memset(&stored, 0, sizeof(stored));
-		usearch_metadata_buffer(buffer, buffer_len, &stored, &error);
-		if (usearch_check_error(&error) == SUCCESS) {
-			intern->metric_kind = (zend_long)stored.metric_kind;
-			intern->scalar_kind = (zend_long)stored.quantization;
-		}
+	if (EG(exception)) {
+		return;
 	}
+
+	if (usearch_index_require_handle(intern) == NULL || usearch_reject_if_immutable(intern) == FAILURE) {
+		return;
+	}
+
+	usearch_index_restore(intern, NULL, buffer, buffer_len, false);
 }
 
 PHP_METHOD(Usearch_Index, view)
 {
 	(void)return_value; /* void method */
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	char *path;
 	size_t path_len;
-	usearch_error_t error = NULL;
-
-	if (handle == NULL) {
-		return;
-	}
-	if (usearch_reject_if_immutable(intern) == FAILURE) {
-		return;
-	}
 
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 	Z_PARAM_PATH(path, path_len)
 	ZEND_PARSE_PARAMETERS_END();
 
-	usearch_view((usearch_index_t)handle, path, &error);
-	if (usearch_check_error(&error) == SUCCESS) {
-		usearch_init_options_t stored;
-		intern->read_only = true;
-		/* Same readback reset as load(): the view's budgets came from the
-		 * file, and upstream sets at least 1 when it opens a view, so a
-		 * retained 4 or a fresh 0 would both misdescribe it. */
-		intern->threads_add = 0;
-		intern->threads_search = 0;
-		/* Same rationale as load(): the viewed file's metric is authoritative. */
-		memset(&stored, 0, sizeof(stored));
-		usearch_metadata(path, &stored, &error);
-		if (usearch_check_error(&error) == SUCCESS) {
-			intern->metric_kind = (zend_long)stored.metric_kind;
-			intern->scalar_kind = (zend_long)stored.quantization;
-		}
+	if (EG(exception)) {
+		return;
 	}
+
+	if (usearch_index_require_handle(intern) == NULL || usearch_reject_if_immutable(intern) == FAILURE) {
+		return;
+	}
+
+	usearch_index_restore(intern, path, NULL, 0, true);
 }
 
 PHP_METHOD(Usearch_Index, viewBuffer)
 {
 	(void)return_value; /* void method */
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	char *buffer;
 	size_t buffer_len;
-	zend_string *owned;
-	usearch_error_t error = NULL;
-
-	if (handle == NULL) {
-		return;
-	}
-	if (usearch_reject_if_immutable(intern) == FAILURE) {
-		return;
-	}
 
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 	Z_PARAM_STRING(buffer, buffer_len)
 	ZEND_PARSE_PARAMETERS_END();
 
-	/* usearch_view_buffer keeps referencing the bytes for the view's whole
-	 * lifetime, and the caller's zval can go away or change under copy-on-write
-	 * at any moment after this call. Retain a private copy on the object and
-	 * release it in free_obj, after the handle. */
-	owned = zend_string_init(buffer, buffer_len, 0);
-	usearch_view_buffer((usearch_index_t)handle, ZSTR_VAL(owned), ZSTR_LEN(owned), &error);
-	if (usearch_check_error(&error) == FAILURE) {
-		zend_string_efree(owned);
+	if (EG(exception)) {
 		return;
 	}
-	if (intern->view_buffer != NULL) {
-		zend_string_release(intern->view_buffer);
-	}
-	intern->view_buffer = owned;
 
-	intern->read_only = true;
-	intern->threads_add = 0;
-	intern->threads_search = 0;
-	{
-		usearch_init_options_t stored;
-		memset(&stored, 0, sizeof(stored));
-		usearch_metadata_buffer(ZSTR_VAL(owned), ZSTR_LEN(owned), &stored, &error);
-		if (usearch_check_error(&error) == SUCCESS) {
-			intern->metric_kind = (zend_long)stored.metric_kind;
-			intern->scalar_kind = (zend_long)stored.quantization;
-		}
+	if (usearch_index_require_handle(intern) == NULL || usearch_reject_if_immutable(intern) == FAILURE) {
+		return;
 	}
+
+	usearch_index_restore(intern, NULL, buffer, buffer_len, true);
 }
 
 PHP_METHOD(Usearch_Index, size)
@@ -1082,19 +1127,23 @@ PHP_METHOD(Usearch_Index, connectivity)
 PHP_METHOD(Usearch_Index, expansionAdd)
 {
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	zend_long exp = -1;
 	bool exp_is_null = true;
 	usearch_error_t error = NULL;
-
-	if (handle == NULL) {
-		return;
-	}
 
 	ZEND_PARSE_PARAMETERS_START(0, 1)
 	Z_PARAM_OPTIONAL
 	Z_PARAM_LONG_OR_NULL(exp, exp_is_null)
 	ZEND_PARSE_PARAMETERS_END();
+
+	if (EG(exception)) {
+		return;
+	}
+
+	void *handle = usearch_index_require_handle(intern);
+	if (handle == NULL) {
+		return;
+	}
 
 	if (!exp_is_null) {
 		if (usearch_reject_if_immutable(intern) == FAILURE) {
@@ -1116,19 +1165,23 @@ PHP_METHOD(Usearch_Index, expansionAdd)
 PHP_METHOD(Usearch_Index, expansionSearch)
 {
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	zend_long exp = -1;
 	bool exp_is_null = true;
 	usearch_error_t error = NULL;
-
-	if (handle == NULL) {
-		return;
-	}
 
 	ZEND_PARSE_PARAMETERS_START(0, 1)
 	Z_PARAM_OPTIONAL
 	Z_PARAM_LONG_OR_NULL(exp, exp_is_null)
 	ZEND_PARSE_PARAMETERS_END();
+
+	if (EG(exception)) {
+		return;
+	}
+
+	void *handle = usearch_index_require_handle(intern);
+	if (handle == NULL) {
+		return;
+	}
 
 	if (!exp_is_null) {
 		if (usearch_reject_if_immutable(intern) == FAILURE) {
@@ -1150,19 +1203,23 @@ PHP_METHOD(Usearch_Index, expansionSearch)
 PHP_METHOD(Usearch_Index, threadsAdd)
 {
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	zend_long th = -1;
 	bool th_is_null = true;
 	usearch_error_t error = NULL;
-
-	if (handle == NULL) {
-		return;
-	}
 
 	ZEND_PARSE_PARAMETERS_START(0, 1)
 	Z_PARAM_OPTIONAL
 	Z_PARAM_LONG_OR_NULL(th, th_is_null)
 	ZEND_PARSE_PARAMETERS_END();
+
+	if (EG(exception)) {
+		return;
+	}
+
+	void *handle = usearch_index_require_handle(intern);
+	if (handle == NULL) {
+		return;
+	}
 
 	if (!th_is_null) {
 		/* Raising the thread budget makes upstream reallocate its node and
@@ -1190,19 +1247,23 @@ PHP_METHOD(Usearch_Index, threadsAdd)
 PHP_METHOD(Usearch_Index, threadsSearch)
 {
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
 	zend_long th = -1;
 	bool th_is_null = true;
 	usearch_error_t error = NULL;
-
-	if (handle == NULL) {
-		return;
-	}
 
 	ZEND_PARSE_PARAMETERS_START(0, 1)
 	Z_PARAM_OPTIONAL
 	Z_PARAM_LONG_OR_NULL(th, th_is_null)
 	ZEND_PARSE_PARAMETERS_END();
+
+	if (EG(exception)) {
+		return;
+	}
+
+	void *handle = usearch_index_require_handle(intern);
+	if (handle == NULL) {
+		return;
+	}
 
 	if (!th_is_null) {
 		/* Same rationale as threadsAdd: a raised search budget reallocates the
@@ -1255,7 +1316,7 @@ static usearch_distance_t php_usearch_metric_trampoline(void const *a, void cons
 	php_usearch_metric_state *st = (php_usearch_metric_state *)state;
 	zval params[2];
 	zval retval;
-	double d;
+	double d = 0;
 
 	/* A re-entrant call (the metric reaching back into a computation that
 	 * is itself invoking the metric) would recurse without bound; refuse
@@ -1271,39 +1332,29 @@ static usearch_distance_t php_usearch_metric_trampoline(void const *a, void cons
 	ZVAL_STR(&params[1], sb);
 	st->fci.param_count = 2;
 	st->fci.params = params;
+	ZVAL_UNDEF(&retval);
 	st->fci.retval = &retval;
 	zend_call_function(&st->fci, &st->fcc);
-	st->intern->computing_metric = false;
-
-	if (EG(exception)) {
-		zval_ptr_dtor(&retval);
-		zval_ptr_dtor(&params[0]);
-		zval_ptr_dtor(&params[1]);
-		return 0;
+	if (!EG(exception)) {
+		d = zval_get_double(&retval);
 	}
-	d = zval_get_double(&retval);
 	zval_ptr_dtor(&retval);
 	zval_ptr_dtor(&params[0]);
 	zval_ptr_dtor(&params[1]);
-	return (usearch_distance_t)d;
+	st->intern->computing_metric = false;
+	return EG(exception) ? 0 : (usearch_distance_t)d;
 }
 
 PHP_METHOD(Usearch_Index, changeMetric)
 {
 	(void)return_value; /* void method */
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	void *handle = usearch_index_require_handle(intern);
+	void *handle;
 	zval *zv_metric;
 	zval *zv_kind = NULL;
 	zend_long m;
 	usearch_error_t error = NULL;
 
-	if (handle == NULL) {
-		return;
-	}
-	if (usearch_reject_if_immutable(intern) == FAILURE) {
-		return;
-	}
 	ZEND_PARSE_PARAMETERS_START(1, 2)
 	Z_PARAM_ZVAL(zv_metric)
 	Z_PARAM_OPTIONAL
@@ -1311,9 +1362,8 @@ PHP_METHOD(Usearch_Index, changeMetric)
 	ZEND_PARSE_PARAMETERS_END();
 	if (zend_is_callable(zv_metric, 0, NULL)) {
 		/* Custom distance: upstream wraps the function pointer and the state
-		 * into one stateful metric and invokes fn(a, b, state). The `kind`
-		 * only labels serialization; 0 (unknown) is the honest default, and
-		 * the callable itself can never be serialized. */
+		 * into one stateful metric and invokes fn(a, b, state). The runtime
+		 * label does not affect the custom marker written by save(). */
 		zend_long kind = 0;
 		php_usearch_metric_state *st;
 		size_t dims;
@@ -1331,16 +1381,31 @@ PHP_METHOD(Usearch_Index, changeMetric)
 		memset(st, 0, sizeof(*st));
 		if (!zend_is_callable_ex(zv_metric, NULL, 0, NULL, &st->fcc, NULL)) {
 			efree(st);
-			usearch_throw("metric callable could not be resolved");
+			if (!EG(exception)) {
+				usearch_throw("metric callable could not be resolved");
+			}
+			return;
+		}
+		if (EG(exception)) {
+			zend_release_fcall_info_cache(&st->fcc);
+			efree(st);
+			return;
+		}
+		handle = usearch_index_require_handle(intern);
+		if (handle == NULL || usearch_reject_if_immutable(intern) == FAILURE) {
+			zend_release_fcall_info_cache(&st->fcc);
+			efree(st);
 			return;
 		}
 		dims = usearch_dimensions((usearch_index_t)handle, &error);
 		if (usearch_check_error(&error) == FAILURE) {
+			zend_release_fcall_info_cache(&st->fcc);
 			efree(st);
 			return;
 		}
 		st->vector_bytes = usearch_php_bytes_per_vector((int)intern->scalar_kind, dims);
 		if (st->vector_bytes == 0) {
+			zend_release_fcall_info_cache(&st->fcc);
 			efree(st);
 			usearch_throw("unsupported quantization for this index");
 			return;
@@ -1361,15 +1426,21 @@ PHP_METHOD(Usearch_Index, changeMetric)
 			php_usearch_metric_state_free(st);
 			return;
 		}
-		/* Success: only now retire the previous metric's state. */
-		if (intern->metric_state != NULL) {
-			php_usearch_metric_state_free(intern->metric_state);
-		}
+		void *previous = intern->metric_state;
 		intern->metric_state = st;
 		intern->metric_kind = kind;
+		intern->metric_binding = USEARCH_METRIC_CUSTOM_READY;
+		php_usearch_metric_state_free(previous);
 		return;
 	}
 
+	if (EG(exception)) {
+		return;
+	}
+	handle = usearch_index_require_handle(intern);
+	if (handle == NULL || usearch_reject_if_immutable(intern) == FAILURE) {
+		return;
+	}
 	if (usearch_metric_from_zval(zv_metric, &m) == FAILURE) {
 		return;
 	}
@@ -1381,12 +1452,11 @@ PHP_METHOD(Usearch_Index, changeMetric)
 	if (usearch_check_error(&error) == FAILURE) {
 		return;
 	}
-	/* Back on a built-in space: the custom callable is no longer reachable. */
-	if (intern->metric_state != NULL) {
-		php_usearch_metric_state_free(intern->metric_state);
-		intern->metric_state = NULL;
-	}
+	void *previous = intern->metric_state;
+	intern->metric_state = NULL;
 	intern->metric_kind = m;
+	intern->metric_binding = USEARCH_METRIC_BUILTIN;
+	php_usearch_metric_state_free(previous);
 }
 
 PHP_METHOD(Usearch_Index, memoryUsage)
@@ -1457,7 +1527,7 @@ PHP_METHOD(Usearch_Index, distance)
 	size_t dims;
 	usearch_distance_t d;
 
-	if (handle == NULL) {
+	if (handle == NULL || usearch_index_require_metric(intern) == FAILURE) {
 		return;
 	}
 

@@ -33,7 +33,87 @@
 // f32_k = 11 — so the conversion is scalar_kind_to_cpp(), never a cast. A cast
 // silently quantized B1 vectors as E5M2, which is a different width entirely.
 
+#include <new>
 #include <usearch/index_plugins.hpp>
+
+extern "C" usearch_index_t usearch_php_empty_index(void)
+{
+	return new (std::nothrow) index_dense_t();
+}
+
+extern "C" void usearch_php_index_kinds(usearch_index_t index, usearch_metric_kind_t *metric, usearch_scalar_kind_t *scalar)
+{
+	auto const &dense = *static_cast<index_dense_t *>(index);
+	*metric = metric_kind_to_c(dense.metric().metric_kind());
+	*scalar = scalar_kind_to_c(dense.metric().scalar_kind());
+}
+
+template <typename sink_t>
+static serialization_result_t usearch_php_save_custom_stream(index_dense_t const &index, sink_t &&sink)
+{
+	bool first = true;
+	bool marked = false;
+	std::uint32_t rows = 0;
+	return index.save_to_stream([&](void const *bytes, size_t length) {
+		// The default stream writes two dimensions, one chunk per stored row
+		// (including deleted rows), then the dense header and the graph.
+		if (first) {
+			std::uint32_t dimensions[2];
+			if (length != sizeof(dimensions))
+				return false;
+			std::memcpy(dimensions, bytes, sizeof(dimensions));
+			rows = dimensions[0];
+			first = false;
+		} else if (rows != 0) {
+			--rows;
+		} else if (!marked) {
+			index_dense_head_buffer_t header;
+			if (length != sizeof(header))
+				return false;
+			std::memcpy(header, bytes, sizeof(header));
+			index_dense_head_t{header}.kind_metric = metric_kind_t::unknown_k;
+			marked = true;
+			return sink(header, sizeof(header));
+		}
+		return sink(bytes, length);
+	});
+}
+
+extern "C" void usearch_php_save_custom(usearch_index_t index, char const *path, void *buffer, size_t length, usearch_error_t *error)
+{
+	auto const &dense = *static_cast<index_dense_t *>(index);
+	if (path != nullptr) {
+		output_file_t file(path);
+		auto io = file.open_if_not();
+		if (!io) {
+			*error = io.error.release();
+			return;
+		}
+		auto result = usearch_php_save_custom_stream(dense, [&](void const *bytes, size_t count) {
+			io = file.write(bytes, count);
+			return !!io;
+		});
+		if (!result) {
+			*error = io ? result.error.release() : io.error.release();
+			result.error.release();
+		}
+		return;
+	}
+
+	auto *next = static_cast<byte_t *>(buffer);
+	auto result = usearch_php_save_custom_stream(dense, [&](void const *bytes, size_t count) {
+		if (count > length)
+			return false;
+		std::memcpy(next, bytes, count);
+		next += count;
+		length -= count;
+		return true;
+	});
+	if (!result)
+		*error = result.error.release();
+	else if (length != 0)
+		*error = "Unexpected custom index serialization length";
+}
 
 extern "C" size_t usearch_php_bytes_per_vector(int scalar_kind, size_t dimensions)
 {

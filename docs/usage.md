@@ -253,12 +253,19 @@ Contracts of a custom metric:
 - A throw inside it aborts the operation and propagates; the index stays usable.
 - It must not mutate the index (raises `Usearch\Exception`) and must not re-enter it (measuring or
   searching the same index from inside its own callback raises).
-- For a callable, `$kind` labels the metric for serialization; it does not select or replace
-  the callback implementation. It accepts `0` (unknown) or a built-in metric kind `1`–`10`.
-  Constructor, built-in `changeMetric()` and `exactSearch()` require a built-in kind in the `1`–`10` range, subject to the metric/scalar support matrix above.
-- Invalid integer kinds raise `ValueError` before any USearch call. The callable itself is
-  **runtime-only**: it is never serialized, so an index moved through `save()`/`loadBuffer()`
-  must install its metric again after loading.
+- A callable accepts a runtime kind label from `0` to `10`. The label does not select the
+  callback implementation. Constructor, built-in `changeMetric()` and `exactSearch()` require a
+  built-in kind from `1` to `10`, subject to the metric/scalar support matrix above. Invalid
+  integer kinds raise `ValueError`.
+- `save()` and `saveBuffer()` write custom indexes with metric kind `0` (unknown). The
+  callback is runtime-only. After `load()` or `loadBuffer()`, reinstall the original callable with
+  `changeMetric()`. Until a metric is installed, `add()`, `search()`, `filteredSearch()`, and
+  `distance()` throw `Usearch\Exception`.
+- `view()` and `viewBuffer()` reject a custom-marked index because a read-only view cannot
+  install a callback. A failed restore preserves the current index. A successful restore resets
+  thread budgets to the restored index's defaults.
+- Older custom indexes saved with a built-in label are indistinguishable from built-in files.
+  Regenerate those files from a source index with the original callback installed.
 
 ### `distance(array|string $a, array|string $b): float`
 Distance between two vectors under this index's metric.

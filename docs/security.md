@@ -26,6 +26,10 @@ treated as **untrusted input** when they originate from callers or disk.
   the file header without reading the full vector graph.
 - **Prefer `view()` over `load()` for shared serving:** memory-mapped pages cannot be modified,
   and the kernel discards them under memory pressure without swapping.
+- **Restore custom metrics explicitly:** custom indexes saved by this extension use the unknown metric
+  marker. After loading, reinstall the original callable before adding, searching, or measuring distance.
+  Read-only views reject the marker. For files written by older versions with a built-in label, use a
+  trusted source index to regenerate the file with the original callable.
 - **Verify file sizes:** `serializedLength()` on a healthy index matches the file size. Abnormally
   small or truncated files fail in `usearch_load` and raise `Usearch\Exception`.
 
