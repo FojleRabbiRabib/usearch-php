@@ -115,6 +115,137 @@ extern "C" void usearch_php_save_custom(usearch_index_t index, char const *path,
 		*error = "Unexpected custom index serialization length";
 }
 
+struct usearch_php_dense_layout {
+	std::uint32_t dimensions[2];
+	index_dense_head_buffer_t header;
+	size_t header_offset;
+};
+
+template <typename read_at_t>
+static usearch_error_t usearch_php_check_dense_layout(size_t length, read_at_t &&read_at, usearch_php_dense_layout &layout)
+{
+	if (length < sizeof(layout.dimensions) || !read_at(0, layout.dimensions, sizeof(layout.dimensions)))
+		return "Index is missing its vector matrix dimensions";
+
+	auto rows = layout.dimensions[0];
+	auto columns = layout.dimensions[1];
+	auto offset = checked_mul_add(rows, columns, sizeof(layout.dimensions));
+	if (!offset || offset.value > length || sizeof(layout.header) > length - offset.value)
+		return "Index vector matrix or metadata exceeds the available input";
+	if (rows > static_cast<std::uint64_t>(default_free_value<index_dense_t::compressed_slot_t>()) ||
+		!checked_mul(rows, sizeof(byte_t *)) || (rows != 0 && columns == 0))
+		return "Index vector row count exceeds the native limits";
+
+	layout.header_offset = offset.value;
+	if (!read_at(layout.header_offset, layout.header, sizeof(layout.header)))
+		return "Index metadata could not be read";
+	if (std::memcmp(layout.header, default_magic(), std::strlen(default_magic())) != 0)
+		return "Index metadata has an invalid magic header";
+
+	index_dense_head_buffer_t normalized;
+	std::memcpy(normalized, layout.header, sizeof(normalized));
+	index_dense_head_t head{normalized};
+	fix_pre_2_10_metadata(head);
+	auto dimensions = checked_size_from_u64(head.dimensions);
+	auto bits = bits_per_scalar(head.kind_scalar);
+	if (!dimensions || dimensions.value > static_cast<size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) ||
+		bits == 0 || scalar_kind_to_c(head.kind_scalar) == usearch_scalar_unknown_k)
+		return "Index metadata has invalid vector dimensions or scalar kind";
+
+	auto bit_count = checked_mul(dimensions.value, bits);
+	auto width = bit_count ? checked_divide_round_up(bit_count.value, CHAR_BIT) : checked_size_overflow();
+	if (!width || width.value != columns)
+		return "Index vector row width does not match its dimensions and scalar kind";
+	return nullptr;
+}
+
+template <typename read_at_t>
+static void usearch_php_load_checked(index_dense_t &index, size_t length, read_at_t &&read_at, usearch_error_t *error)
+{
+	usearch_php_dense_layout layout;
+	*error = usearch_php_check_dense_layout(length, read_at, layout);
+	if (*error)
+		return;
+
+	size_t offset = 0;
+	// Replay the validated prefix and metadata. A changed file cannot replace
+	// either one between preflight and allocation by the streamed loader.
+	auto result = index.load_from_stream([&](void *destination, size_t count) {
+		if (count == 0)
+			return true;
+		if (!destination || count > length - offset)
+			return false;
+
+		if (offset == 0 && count == sizeof(layout.dimensions))
+			std::memcpy(destination, layout.dimensions, count);
+		else if (offset == layout.header_offset && count == sizeof(layout.header))
+			std::memcpy(destination, layout.header, count);
+		else if (!read_at(offset, destination, count))
+			return false;
+		offset += count;
+		return true;
+	});
+	if (!result)
+		*error = result.error.release();
+}
+
+extern "C" void usearch_php_restore_index(usearch_index_t handle, char const *path, void const *buffer, size_t length,
+										  bool view, usearch_error_t *error)
+{
+	auto &index = *static_cast<index_dense_t *>(handle);
+	if (path && !view) {
+		input_file_t file(path);
+		auto opened = file.open_if_not();
+		if (!opened) {
+			*error = opened.error.release();
+			return;
+		}
+		if (!file.seek_to_end() || !file.infer_progress(length)) {
+			*error = "Could not determine the length of the index file";
+			return;
+		}
+		size_t position = length;
+		usearch_php_load_checked(
+			index, length, [&](size_t offset, void *destination, size_t count) {
+				if (offset != position && !file.seek_to(offset))
+					return false;
+				auto result = file.read(destination, count);
+				if (!result) {
+					result.error.release();
+					return false;
+				}
+				position = offset + count;
+				return true;
+			},
+			error);
+		return;
+	}
+
+	memory_mapped_file_t input = path ? memory_mapped_file_t(path)
+									  : memory_mapped_file_t(const_cast<byte_t *>(static_cast<byte_t const *>(buffer)), length);
+	auto opened = input.open_if_not();
+	if (!opened) {
+		*error = opened.error.release();
+		return;
+	}
+	auto read_at = [&](size_t offset, void *destination, size_t count) {
+		std::memcpy(destination, input.data() + offset, count);
+		return true;
+	};
+	if (!view) {
+		usearch_php_load_checked(index, input.size(), read_at, error);
+		return;
+	}
+
+	usearch_php_dense_layout layout;
+	*error = usearch_php_check_dense_layout(input.size(), read_at, layout);
+	if (*error)
+		return;
+	auto result = index.view(std::move(input));
+	if (!result)
+		*error = result.error.release();
+}
+
 extern "C" size_t usearch_php_bytes_per_vector(int scalar_kind, size_t dimensions)
 {
 	scalar_kind_t kind = scalar_kind_to_cpp((usearch_scalar_kind_t)scalar_kind);

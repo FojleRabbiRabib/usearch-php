@@ -14,6 +14,8 @@ extern "C" {
 #include "usearch.h"
 
 usearch_index_t usearch_php_empty_index(void);
+void usearch_php_restore_index(usearch_index_t handle, char const *path, void const *buffer, size_t length,
+							   bool view, usearch_error_t *error);
 void usearch_php_index_kinds(usearch_index_t index, usearch_metric_kind_t *metric, usearch_scalar_kind_t *scalar);
 void usearch_php_save_custom(usearch_index_t index, char const *path, void *buffer, size_t length, usearch_error_t *error);
 

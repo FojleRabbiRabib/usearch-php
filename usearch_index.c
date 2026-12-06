@@ -892,7 +892,7 @@ PHP_METHOD(Usearch_Index, saveBuffer)
 	RETURN_STR(out);
 }
 
-static void usearch_index_restore(usearch_index_object *intern, const char *path, const char *buffer, size_t length,
+static void usearch_index_restore(usearch_index_object *intern, const char *path, zend_string *buffer,
 								  bool view)
 {
 	usearch_error_t error = NULL;
@@ -904,7 +904,7 @@ static void usearch_index_restore(usearch_index_object *intern, const char *path
 	void *previous_metric;
 	zend_string *previous_buffer;
 
-	if (path == NULL && length == 0) {
+	if (buffer != NULL && ZSTR_LEN(buffer) == 0) {
 		usearch_throw("cannot restore an index from an empty buffer");
 		return;
 	}
@@ -913,18 +913,11 @@ static void usearch_index_restore(usearch_index_object *intern, const char *path
 		usearch_throw("could not allocate an index for restore");
 		return;
 	}
-	if (path != NULL) {
-		if (view) {
-			usearch_view(replacement, path, &error);
-		} else {
-			usearch_load(replacement, path, &error);
-		}
-	} else if (view) {
-		owned = zend_string_init(buffer, length, 0);
-		usearch_view_buffer(replacement, ZSTR_VAL(owned), length, &error);
-	} else {
-		usearch_load_buffer(replacement, buffer, length, &error);
+	if (buffer != NULL && view) {
+		owned = zend_string_copy(buffer);
 	}
+	usearch_php_restore_index(replacement, path, buffer != NULL ? ZSTR_VAL(buffer) : NULL,
+							  buffer != NULL ? ZSTR_LEN(buffer) : 0, view, &error);
 	if (error == NULL) {
 		usearch_php_index_kinds(replacement, &metric, &scalar);
 		if (view && metric == usearch_metric_unknown_k) {
@@ -979,18 +972,17 @@ PHP_METHOD(Usearch_Index, load)
 		return;
 	}
 
-	usearch_index_restore(intern, path, NULL, 0, false);
+	usearch_index_restore(intern, path, NULL, false);
 }
 
 PHP_METHOD(Usearch_Index, loadBuffer)
 {
 	(void)return_value; /* void method */
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	char *buffer;
-	size_t buffer_len;
+	zend_string *buffer;
 
 	ZEND_PARSE_PARAMETERS_START(1, 1)
-	Z_PARAM_STRING(buffer, buffer_len)
+	Z_PARAM_STR(buffer)
 	ZEND_PARSE_PARAMETERS_END();
 
 	if (EG(exception)) {
@@ -1001,7 +993,7 @@ PHP_METHOD(Usearch_Index, loadBuffer)
 		return;
 	}
 
-	usearch_index_restore(intern, NULL, buffer, buffer_len, false);
+	usearch_index_restore(intern, NULL, buffer, false);
 }
 
 PHP_METHOD(Usearch_Index, view)
@@ -1023,18 +1015,17 @@ PHP_METHOD(Usearch_Index, view)
 		return;
 	}
 
-	usearch_index_restore(intern, path, NULL, 0, true);
+	usearch_index_restore(intern, path, NULL, true);
 }
 
 PHP_METHOD(Usearch_Index, viewBuffer)
 {
 	(void)return_value; /* void method */
 	usearch_index_object *intern = Z_USEARCH_INDEX_P(ZEND_THIS);
-	char *buffer;
-	size_t buffer_len;
+	zend_string *buffer;
 
 	ZEND_PARSE_PARAMETERS_START(1, 1)
-	Z_PARAM_STRING(buffer, buffer_len)
+	Z_PARAM_STR(buffer)
 	ZEND_PARSE_PARAMETERS_END();
 
 	if (EG(exception)) {
@@ -1045,7 +1036,7 @@ PHP_METHOD(Usearch_Index, viewBuffer)
 		return;
 	}
 
-	usearch_index_restore(intern, NULL, buffer, buffer_len, true);
+	usearch_index_restore(intern, NULL, buffer, true);
 }
 
 PHP_METHOD(Usearch_Index, size)

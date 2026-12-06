@@ -16,6 +16,8 @@ the release notes. 0.1.0 vendored USearch 2.26.2.
   installation before comparisons, read-only views reject the marker, and failed restores leave the
   current index intact.
 
+- Validate serialized vector dimensions and row width before restoring an index from a file or buffer.
+
 ## 0.3.0 - 2026-12-01
 
 ### Added

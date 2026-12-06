@@ -30,6 +30,9 @@ treated as **untrusted input** when they originate from callers or disk.
   marker. After loading, reinstall the original callable before adding, searching, or measuring distance.
   Read-only views reject the marker. For files written by older versions with a built-in label, use a
   trusted source index to regenerate the file with the original callable.
+- **Validate the stored vector layout:** load and view check that the vector matrix fits within
+  the input and that its declared row width matches the dimensions and scalar format. File loads
+  require a seekable input. Keep a file backing a view immutable for the view's lifetime.
 - **Verify file sizes:** `serializedLength()` on a healthy index matches the file size. Abnormally
   small or truncated files fail in `usearch_load` and raise `Usearch\Exception`.
 
