@@ -97,10 +97,12 @@ function main(string $phpBinary): int
         $output = implode("\n", $outputLines);
 
         $expected = rtrim($sections['EXPECTF'], "\n");
+        /* The expectation covers the whole output: no multiline anchors, and
+         * %s stays within one line as it does in PHP's own runner. */
         $expectedRe = '/^' . strtr(
-            preg_quote($expected, '#'),
+            preg_quote($expected, '/'),
             [
-                '%s' => '.*?',
+                '%s' => '[^\r\n]+',
                 '%d' => '[+-]?\d+',
                 '%i' => '[+-]?\d+',
                 '%f' => '[+-]?\d*\.?\d+(?:[Ee][+-]?\d+)?',
@@ -108,7 +110,7 @@ function main(string $phpBinary): int
                 '%A' => '.+',
                 '%c' => '.',
             ]
-        ) . '$/ms';
+        ) . '$/s';
 
         $ok = preg_match($expectedRe, rtrim($output, "\n")) === 1 && $exitCode === 0;
         unlink($script);

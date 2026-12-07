@@ -71,6 +71,8 @@ the release notes. 0.1.0 vendored USearch 2.26.2.
   toolchains, while newer glibc folds pthread into libc and masks the gap.
 - The deb lifecycle test refuses to pass when its find-based leftover check cannot run: a
   missing directory now fails the check loudly instead of being read as "nothing left".
+- The phpt runner matches a test's expectation against its whole output: unexpected lines before
+  or after it used to pass, and a `/` in the expectation broke the match.
 
 ### Fixed
 - Reject unsupported built-in metric kinds before they reach USearch; reserve kind `0` for custom
