@@ -7,17 +7,6 @@ Release tags carry the plain extension version (`v0.1.0`), prereleases append
 with a vendored USearch pin, recorded in the tag message, `php_usearch.h`, and
 the release notes. 0.1.0 vendored USearch 2.26.2.
 
-## [Unreleased]
-
-### Fixed
-- Reject unsupported built-in metric kinds before they reach USearch; reserve kind `0` for custom callback serialization labels.
-
-- Persist custom indexes with an explicit unknown metric marker. Loaded indexes require metric
-  installation before comparisons, read-only views reject the marker, and failed restores leave the
-  current index intact.
-
-- Validate serialized vector dimensions and row width before restoring an index from a file or buffer.
-
 ## 0.3.0 - 2026-12-01
 
 ### Added
@@ -82,6 +71,25 @@ the release notes. 0.1.0 vendored USearch 2.26.2.
   toolchains, while newer glibc folds pthread into libc and masks the gap.
 - The deb lifecycle test refuses to pass when its find-based leftover check cannot run: a
   missing directory now fails the check loudly instead of being read as "nothing left".
+
+### Fixed
+- Reject unsupported built-in metric kinds before they reach USearch; reserve kind `0` for custom
+  callback serialization labels.
+- Persist custom indexes with an explicit unknown metric marker. Loaded indexes require metric
+  installation before comparisons, read-only views reject the marker, and failed restores leave the
+  current index intact.
+- Validate serialized vector dimensions and row width before restoring an index from a file or
+  buffer.
+- `Jaccard`, `Hamming`, `Tanimoto` and `Sorensen` require `Scalar::B1`: the constructor,
+  `changeMetric()` and `exactSearch()` raise `ValueError` otherwise. Other storage formats were
+  read as bit words and returned `NaN` or wrong distances.
+- `distance()` uses an installed custom metric whatever kind label it carries, instead of the
+  built-in the label names, and refuses to run from inside that callback on every storage format
+  instead of answering `0` on quantized ones.
+- Calling `__construct()` on a constructed index raises `Error` instead of replacing the index and
+  leaking it.
+- `Usearch\Index` is `final` at run time, as its stub already declared, so a subclass is refused.
+- The `multi` option accepts only a boolean; the string `"false"` used to enable it.
 
 ## 0.2.0 - 2026-10-04
 

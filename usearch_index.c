@@ -103,6 +103,13 @@ PHP_METHOD(Usearch_Index, __construct)
 	Z_PARAM_ARRAY_HT(options)
 	ZEND_PARSE_PARAMETERS_END();
 
+	/* An explicit __construct() on a live object would overwrite the handle
+	 * and leak the graph it points to. */
+	if (intern->handle != NULL) {
+		zend_throw_error(zend_ce_error, "Usearch\\Index is already constructed");
+		return;
+	}
+
 	/* Start from clean library defaults. */
 	memset(&opts, 0, sizeof(opts));
 	opts.metric_kind = usearch_metric_cos_k;
@@ -165,7 +172,11 @@ PHP_METHOD(Usearch_Index, __construct)
 				}
 				opts.expansion_search = (size_t)Z_LVAL_P(val);
 			} else if (zend_string_equals_literal(key, "multi")) {
-				opts.multi = zend_is_true(val);
+				if (Z_TYPE_P(val) != IS_TRUE && Z_TYPE_P(val) != IS_FALSE) {
+					zend_throw_error(zend_ce_value_error, "multi must be a boolean");
+					return;
+				}
+				opts.multi = Z_TYPE_P(val) == IS_TRUE;
 			} else {
 				zend_throw_error(zend_ce_value_error, "unknown option '%s'", ZSTR_VAL(key));
 				return;
@@ -176,6 +187,10 @@ PHP_METHOD(Usearch_Index, __construct)
 
 	if (opts.dimensions == 0 && opts.metric_kind != usearch_metric_haversine_k) {
 		zend_throw_error(zend_ce_value_error, "dimensions is required and must be greater than 0");
+		return;
+	}
+	/* Checked after the loop because the two options arrive in either order. */
+	if (usearch_validate_metric_scalar(opts.metric_kind, opts.quantization) == FAILURE) {
 		return;
 	}
 
@@ -521,6 +536,11 @@ PHP_METHOD(Usearch_Index, exactSearch)
 		return;
 	}
 	if (usearch_validate_metric_kind(m, false) == FAILURE) {
+		return;
+	}
+	if (usearch_metric_is_bit_set(m)) {
+		zend_throw_error(zend_ce_value_error,
+						 "exactSearch() measures f32 vectors, so Jaccard, Hamming, Tanimoto and Sorensen are not available");
 		return;
 	}
 	if (count <= 0) {
@@ -1435,7 +1455,8 @@ PHP_METHOD(Usearch_Index, changeMetric)
 	if (usearch_metric_from_zval(zv_metric, &m) == FAILURE) {
 		return;
 	}
-	if (usearch_validate_metric_kind(m, false) == FAILURE) {
+	if (usearch_validate_metric_kind(m, false) == FAILURE ||
+		usearch_validate_metric_scalar(m, intern->scalar_kind) == FAILURE) {
 		return;
 	}
 
@@ -1527,6 +1548,13 @@ PHP_METHOD(Usearch_Index, distance)
 	Z_PARAM_ZVAL(zb)
 	ZEND_PARSE_PARAMETERS_END();
 
+	/* Refused here, before the storage formats take different paths: a nested
+	 * measurement would otherwise get a silent 0 from the trampoline. */
+	if (intern->computing_metric) {
+		usearch_throw("cannot measure inside this index's own custom metric callback");
+		return;
+	}
+
 	dims = usearch_effective_dims(handle, intern->metric_kind, &error);
 	if (usearch_check_error(&error) == FAILURE) {
 		return;
@@ -1546,15 +1574,15 @@ PHP_METHOD(Usearch_Index, distance)
 	 * marshalled buffers are already in the stored format, so they go in
 	 * raw; quantized indexes take the same quantize-and-measure path the
 	 * built-in metrics use below. */
-	if ((zend_long)intern->metric_kind == (zend_long)usearch_metric_unknown_k && (zend_long)intern->scalar_kind == (zend_long)usearch_scalar_f32_k) {
+	if (intern->metric_binding == USEARCH_METRIC_CUSTOM_READY && intern->scalar_kind == (zend_long)usearch_scalar_f32_k) {
 		double dd = 0.0;
 
-		if (intern->computing_metric || usearch_php_index_distance(handle, buf_a, buf_b, &dd) != 0) {
+		if (usearch_php_index_distance(handle, buf_a, buf_b, &dd) != 0) {
 			if (owned_a)
 				efree(buf_a);
 			if (owned_b)
 				efree(buf_b);
-			usearch_throw("cannot measure inside this index's own custom metric callback");
+			usearch_throw("index handle is not initialized; construction failed or the index was destroyed");
 			return;
 		}
 		d = (usearch_distance_t)dd;
@@ -1791,6 +1819,7 @@ void usearch_register_index(void)
 	zend_class_entry ce;
 	INIT_CLASS_ENTRY(ce, "Usearch\\Index", class_Usearch_Index_methods);
 	usearch_ce_index = zend_register_internal_class(&ce);
+	usearch_ce_index->ce_flags |= ZEND_ACC_FINAL;
 	usearch_ce_index->create_object = usearch_index_create_object;
 	memcpy(&usearch_index_handlers, zend_get_std_object_handlers(), sizeof(zend_object_handlers));
 	usearch_index_handlers.offset = XtOffsetOf(usearch_index_object, std);

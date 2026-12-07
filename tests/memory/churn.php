@@ -187,6 +187,43 @@ for ($i = 0; $i < ITERATIONS; $i++) {
     } catch (\ValueError $e) {
     }
 
+    /* A refused second construction must allocate nothing, and neither may
+     * the refused option values and metric/storage pairs. */
+    try {
+        $idx->__construct(['dimensions' => 8]);
+    } catch (\Error $e) {
+    }
+    foreach (
+        [
+            ['dimensions' => 8, 'multi' => 'false'],
+            ['dimensions' => 8, 'metric' => Metric::Hamming],
+        ] as $refused
+    ) {
+        try {
+            new Index($refused);
+        } catch (\ValueError $e) {
+        }
+    }
+    try {
+        $idx->changeMetric(Metric::Sorensen);
+    } catch (\ValueError $e) {
+    }
+
+    /* A labelled custom metric on quantized storage, measured and re-entered. */
+    $half = new Index(['dimensions' => 8, 'quantization' => Scalar::F16]);
+    $half->changeMetric(static fn (string $a, string $b): float => 0.5, Metric::Cosine);
+    $half->distance($query, $query);
+    $half->changeMetric(static function (string $a, string $b) use ($half, $query): float {
+        $half->distance($query, $query);
+        return 0.5;
+    });
+    try {
+        $half->distance($query, $query);
+    } catch (\Usearch\Exception $e) {
+    }
+    $half->changeMetric(Metric::Cosine);
+    unset($half);
+
     /* An empty index: search returns no rows without allocating a result set. */
     $blank = new Index(['dimensions' => 8]);
     $blank->search($query, 10);

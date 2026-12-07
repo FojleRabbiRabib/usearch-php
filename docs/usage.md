@@ -31,7 +31,9 @@ dependency beyond libc.
 ## 2. Constructor Options
 
 `new Index(array $options = [])`. Keys map 1:1 onto USearch's `usearch_init_options_t`. **Absent
-keys leave the library default in place**; unknown keys raise `ValueError`.
+keys leave the library default in place**; unknown keys raise `ValueError`. `multi` must be a real
+boolean. An index is constructed once: calling `__construct()` again raises `Error`. The class is
+`final`.
 
 | Key | Type | Library default | Meaning |
 |---|---|---|---|
@@ -74,7 +76,10 @@ C++: `b1x8_k = 1`, `f32_k = 11`). Nothing in this extension mixes them, but the 
 if you compare values against upstream's headers.
 
 **`B1` is a different kind of input, not a smaller one.** The four binary metrics read bit-packed
-words, so `Scalar::B1` is required and a float-only index cannot use them. At `add()` time a
+words, so `Scalar::B1` is required: the constructor and `changeMetric()` raise `ValueError` for any
+other quantization, and `exactSearch()`, which measures F32 vectors, does not offer them. An index
+file saved with such a pair by an earlier release still loads, so its vectors can be read back, but
+its distances are meaningless until `changeMetric()` selects a metric that fits. At `add()` time a
 component becomes a set bit when it is **greater than zero** — negatives and `0` clear the bit,
 `INF` sets it, and `NAN` clears it (`NAN > 0` is false in IEEE arithmetic, whatever a value's
 magnitude suggests). `get()` reads set bits back as `1.0` and unset bits as `0.0`. The original
@@ -93,7 +98,7 @@ answer in the same format.
 | `F64` | 2 | 8 | Double precision. |
 | `F16` | 3 | 2 | Half precision; recommended default for most workloads. |
 | `I8` | 4 | 1 | 8-bit integers; cosine-like metrics only. |
-| `B1` | 5 | 1 bit | Binary; binary metrics only (Hamming, Jaccard). |
+| `B1` | 5 | 1 bit | Binary; binary metrics only (Hamming, Jaccard, Tanimoto, Sorensen). |
 | `BF16` / `E5M2` / `E4M3` / `E2M3` / `E3M2` | 6–8, 10, 11 | 2 or 1 | Specialized float formats. |
 | `U8` | 9 | 1 | Unsigned 8-bit. |
 
@@ -154,7 +159,8 @@ $truth = Index::exactSearch($corpus, $query, Metric::Cosine, 10);
 
 This is the ground-truth generator for correctness experiments: compare it against `search()` to
 measure an index's recall on your own data. `$vectors` must be a list (arrays and packed strings
-may mix); a ragged or keyed list raises `ValueError`.
+may mix); a ragged or keyed list raises `ValueError`, as do the four binary metrics, which need
+bit-packed input.
 
 ### `get(int $key): ?array`
 Returns the stored vector, or `null` when the key is absent. Quantized indexes return dequantized
@@ -268,7 +274,8 @@ Contracts of a custom metric:
   Regenerate those files from a source index with the original callback installed.
 
 ### `distance(array|string $a, array|string $b): float`
-Distance between two vectors under this index's metric.
+Distance between two vectors under this index's metric, including an installed custom callback
+whatever kind label it was given.
 
 ### `static metadata(string $path): array`
 Reads an index file's option set without loading its vectors:

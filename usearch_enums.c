@@ -82,6 +82,25 @@ zend_result usearch_metric_from_zval(zval *zv, zend_long *out)
 	return FAILURE;
 }
 
+bool usearch_metric_is_bit_set(zend_long metric)
+{
+	return metric == usearch_metric_jaccard_k || metric == usearch_metric_hamming_k ||
+		   metric == usearch_metric_tanimoto_k || metric == usearch_metric_sorensen_k;
+}
+
+/* Upstream installs its b1x8 kernel for these four whatever the storage format,
+ * and its missing-kernel check passes, so any other format is read as bit words:
+ * NaN or a wrong distance. */
+zend_result usearch_validate_metric_scalar(zend_long metric, zend_long scalar)
+{
+	if (usearch_metric_is_bit_set(metric) && scalar != usearch_scalar_b1_k) {
+		zend_throw_error(zend_ce_value_error,
+						 "Jaccard, Hamming, Tanimoto and Sorensen require Scalar::B1 quantization");
+		return FAILURE;
+	}
+	return SUCCESS;
+}
+
 /* Unknown kind 0 is reserved for custom callback serialization labels. */
 zend_result usearch_validate_metric_kind(zend_long value, bool allow_unknown)
 {

@@ -46,6 +46,9 @@ void usearch_vector_out(const float *data, size_t dimensions, zval *return_value
 zend_result usearch_metric_from_zval(zval *zv, zend_long *out);
 /* Validate a decoded kind; allow_unknown is reserved for custom callback labels. */
 zend_result usearch_validate_metric_kind(zend_long value, bool allow_unknown);
+/* The four bit-set metrics exist only over B1 storage. */
+bool usearch_metric_is_bit_set(zend_long metric);
+zend_result usearch_validate_metric_scalar(zend_long metric, zend_long scalar);
 zend_result usearch_scalar_from_zval(zval *zv, zend_long *out);
 
 /* Haversine is the one metric upstream allows to be created without an explicit
