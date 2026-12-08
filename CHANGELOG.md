@@ -7,7 +7,7 @@ Release tags carry the plain extension version (`v0.1.0`), prereleases append
 with a vendored USearch pin, recorded in the tag message, `php_usearch.h`, and
 the release notes. 0.1.0 vendored USearch 2.26.2.
 
-## 0.3.0 - 2026-12-01
+## 0.3.0 - 2026-12-22
 
 ### Added
 - Cross-language index-file interoperability gate: `tests/quality/interop.php` and its C++
@@ -73,6 +73,8 @@ the release notes. 0.1.0 vendored USearch 2.26.2.
   missing directory now fails the check loudly instead of being read as "nothing left".
 - The phpt runner matches a test's expectation against its whole output: unexpected lines before
   or after it used to pass, and a `/` in the expectation broke the match.
+- The deb build's second assembly really runs under `umask 077`: the assembly function reset the
+  umask itself, so the byte comparison could not catch a file mode left to the caller.
 
 ### Fixed
 - Reject unsupported built-in metric kinds before they reach USearch; reserve kind `0` for custom

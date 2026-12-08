@@ -36,7 +36,6 @@ DEB_NAME="${PKG}_${FILE_VERSION}_${ARCH}.deb"
 assemble() {
 	local root="$1" deb="$2"
 	local doc="$root/usr/share/doc/$PKG"
-	umask 022
 	rm -rf "$root"
 
 	install -d -m 0755 "$root" "$root/usr/lib/php/$API" "$root/etc/php/$PHP_VER/mods-available" \
@@ -168,6 +167,7 @@ EOF
 	dpkg-deb --root-owner-group -Zxz -z6 --build "$root" "$deb" >/dev/null
 }
 
+umask 022
 assemble /tmp/pkgroot-a "/tmp/$DEB_NAME"
 
 # A second assembly under a hostile umask must give the same bytes; this is the
