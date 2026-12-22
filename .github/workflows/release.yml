@@ -29,7 +29,8 @@ jobs:
         run: |
           set -euo pipefail
           ext_version="$(awk -F'"' '/#define PHP_USEARCH_VERSION/ {print $2}' php_usearch.h)"
-          out="$(tools/check-release-tag.sh "$GITHUB_REF_NAME" "$ext_version")"
+          tags="$(git tag --list 'v*')"
+          out="$(tools/check-release-tag.sh "$GITHUB_REF_NAME" "$ext_version" "$tags")"
           base="$(sed -n 's/^base=//p' <<<"$out")"
           if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
             echo "FAIL: tag $GITHUB_REF_NAME is not on main" >&2
