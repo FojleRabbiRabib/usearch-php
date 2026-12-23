@@ -1170,7 +1170,11 @@ PHP_METHOD(Usearch_Index, expansionAdd)
 		}
 	}
 
-	RETURN_LONG((zend_long)usearch_expansion_add((usearch_index_t)handle, &error));
+	size_t expansion_now = usearch_expansion_add((usearch_index_t)handle, &error);
+	if (usearch_check_error(&error) == FAILURE) {
+		return;
+	}
+	RETURN_LONG((zend_long)expansion_now);
 }
 
 PHP_METHOD(Usearch_Index, expansionSearch)
@@ -1208,7 +1212,11 @@ PHP_METHOD(Usearch_Index, expansionSearch)
 		}
 	}
 
-	RETURN_LONG((zend_long)usearch_expansion_search((usearch_index_t)handle, &error));
+	size_t expansion_now = usearch_expansion_search((usearch_index_t)handle, &error);
+	if (usearch_check_error(&error) == FAILURE) {
+		return;
+	}
+	RETURN_LONG((zend_long)expansion_now);
 }
 
 PHP_METHOD(Usearch_Index, threadsAdd)
@@ -1582,7 +1590,7 @@ PHP_METHOD(Usearch_Index, distance)
 				efree(buf_a);
 			if (owned_b)
 				efree(buf_b);
-			usearch_throw("index handle is not initialized; construction failed or the index was destroyed");
+			usearch_throw("cannot measure: the index handle is unusable or the native measurement failed");
 			return;
 		}
 		d = (usearch_distance_t)dd;
@@ -1640,7 +1648,7 @@ PHP_METHOD(Usearch_Index, distance)
 				efree(buf_a);
 			if (owned_b)
 				efree(buf_b);
-			usearch_throw("unsupported quantization for this index");
+			usearch_throw("unsupported quantization for this index, or the native conversion failed");
 			return;
 		}
 
@@ -1651,7 +1659,7 @@ PHP_METHOD(Usearch_Index, distance)
 				efree(buf_a);
 			if (owned_b)
 				efree(buf_b);
-			usearch_throw("index handle is not initialized; construction failed or the index was destroyed");
+			usearch_throw("cannot measure: the index handle is unusable or the native measurement failed");
 			return;
 		}
 		d = (usearch_distance_t)dd;
@@ -1714,6 +1722,12 @@ PHP_METHOD(Usearch_Index, metadataBuffer)
 	ZEND_PARSE_PARAMETERS_START(1, 1)
 	Z_PARAM_STRING(buffer, buffer_len)
 	ZEND_PARSE_PARAMETERS_END();
+
+	/* The core asserts a non-empty buffer, and an assertion aborts the process. */
+	if (buffer_len == 0) {
+		usearch_throw("cannot read metadata from an empty buffer");
+		return;
+	}
 
 	memset(&opts, 0, sizeof(opts));
 	usearch_metadata_buffer(buffer, buffer_len, &opts, &error);

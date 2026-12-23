@@ -6,6 +6,52 @@
 
 #include "usearch_bridge.h"
 
+// The vendored C API (c/lib.cpp) has no exception handling, and this build keeps the core's
+// assertions live, so a corrupt index file can make it throw out of an extern "C" function. Each
+// entry point is therefore compiled under a usearch_core_ name here and published below under its
+// public name by a wrapper that catches everything. The public names appear nowhere else in the
+// vendored tree, so the rename touches only these definitions.
+#define usearch_version usearch_core_version
+#define usearch_hardware_acceleration_compiled usearch_core_hardware_acceleration_compiled
+#define usearch_hardware_acceleration_available usearch_core_hardware_acceleration_available
+#define usearch_init usearch_core_init
+#define usearch_free usearch_core_free
+#define usearch_serialized_length usearch_core_serialized_length
+#define usearch_save usearch_core_save
+#define usearch_load usearch_core_load
+#define usearch_view usearch_core_view
+#define usearch_metadata usearch_core_metadata
+#define usearch_save_buffer usearch_core_save_buffer
+#define usearch_load_buffer usearch_core_load_buffer
+#define usearch_view_buffer usearch_core_view_buffer
+#define usearch_metadata_buffer usearch_core_metadata_buffer
+#define usearch_size usearch_core_size
+#define usearch_capacity usearch_core_capacity
+#define usearch_dimensions usearch_core_dimensions
+#define usearch_connectivity usearch_core_connectivity
+#define usearch_expansion_add usearch_core_expansion_add
+#define usearch_expansion_search usearch_core_expansion_search
+#define usearch_memory_usage usearch_core_memory_usage
+#define usearch_hardware_acceleration usearch_core_hardware_acceleration
+#define usearch_change_expansion_add usearch_core_change_expansion_add
+#define usearch_change_expansion_search usearch_core_change_expansion_search
+#define usearch_change_threads_add usearch_core_change_threads_add
+#define usearch_change_threads_search usearch_core_change_threads_search
+#define usearch_change_metric_kind usearch_core_change_metric_kind
+#define usearch_change_metric usearch_core_change_metric
+#define usearch_reserve usearch_core_reserve
+#define usearch_add usearch_core_add
+#define usearch_contains usearch_core_contains
+#define usearch_count usearch_core_count
+#define usearch_search usearch_core_search
+#define usearch_filtered_search usearch_core_filtered_search
+#define usearch_get usearch_core_get
+#define usearch_remove usearch_core_remove
+#define usearch_rename usearch_core_rename
+#define usearch_distance usearch_core_distance
+#define usearch_exact_search usearch_core_exact_search
+#define usearch_clear usearch_core_clear
+
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
@@ -18,6 +64,367 @@
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
+
+#undef usearch_version
+#undef usearch_hardware_acceleration_compiled
+#undef usearch_hardware_acceleration_available
+#undef usearch_init
+#undef usearch_free
+#undef usearch_serialized_length
+#undef usearch_save
+#undef usearch_load
+#undef usearch_view
+#undef usearch_metadata
+#undef usearch_save_buffer
+#undef usearch_load_buffer
+#undef usearch_view_buffer
+#undef usearch_metadata_buffer
+#undef usearch_size
+#undef usearch_capacity
+#undef usearch_dimensions
+#undef usearch_connectivity
+#undef usearch_expansion_add
+#undef usearch_expansion_search
+#undef usearch_memory_usage
+#undef usearch_hardware_acceleration
+#undef usearch_change_expansion_add
+#undef usearch_change_expansion_search
+#undef usearch_change_threads_add
+#undef usearch_change_threads_search
+#undef usearch_change_metric_kind
+#undef usearch_change_metric
+#undef usearch_reserve
+#undef usearch_add
+#undef usearch_contains
+#undef usearch_count
+#undef usearch_search
+#undef usearch_filtered_search
+#undef usearch_get
+#undef usearch_remove
+#undef usearch_rename
+#undef usearch_distance
+#undef usearch_exact_search
+#undef usearch_clear
+
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+#include <new>
+
+// Containment: no C++ exception leaves this translation unit through a wrapper. A failure becomes
+// an error string and a neutral return value; the extension checks the error after every call. The
+// message is copied because what() dies with the exception. A throw inside a function the core
+// itself declares noexcept (the neighbour lookup used by traversal, the key table's allocation)
+// terminates the process before any catch can run; those paths are closed by checking the input
+// first (see key_table_allocatable) or by validating the file, not by catching. A pin bump that adds
+// an entry point to usearch.h must add it to the rename list above and to this wrapper list.
+namespace
+{
+thread_local char failure_text[192];
+
+usearch_error_t describe_failure(char const *reason) noexcept
+{
+	std::snprintf(failure_text, sizeof(failure_text), "Native index failure: %s", reason != nullptr ? reason : "unknown");
+	return failure_text;
+}
+
+template <typename result_t, typename call_t>
+result_t guarded(usearch_error_t *error, result_t fallback, call_t &&call) noexcept
+{
+	try {
+		return call();
+	} catch (std::bad_alloc const &) {
+		if (error != nullptr)
+			*error = "Out of memory!";
+	} catch (std::exception const &caught) {
+		if (error != nullptr)
+			*error = describe_failure(caught.what());
+	} catch (...) {
+		if (error != nullptr)
+			*error = "Native index failure: unknown exception";
+	}
+	return fallback;
+}
+
+template <typename call_t>
+void guarded_void(usearch_error_t *error, call_t &&call) noexcept
+{
+	guarded<int>(error, 0, [&] {
+		call();
+		return 0;
+	});
+}
+
+// The core sizes its key table inside a noexcept function with std::allocator, so a capacity the
+// host cannot serve ends the process with std::bad_alloc instead of making reserve() return false.
+// This asks malloc for the same bytes first, sized the way the core sizes them: 1.5 slots per
+// member rounded up to a power of two, then 64 slots of one key and slot pair plus a 16-byte
+// header per bucket. An overflow is left for the core, which refuses it cleanly. Memory the host
+// grants but cannot back (overcommit) is not detected here, and neither is the same-size table the
+// core allocates to reclaim removed entries.
+struct key_table_slot_mirror {
+	index_dense_t::vector_key_t key;
+	index_dense_t::compressed_slot_t slot;
+};
+static_assert(sizeof(key_table_slot_mirror) == 16, "the key table sizing below assumes 16-byte slots");
+
+bool key_table_allocatable(size_t capacity) noexcept
+{
+	if (capacity == 0)
+		return true;
+	checked_size_result_t scaled = checked_mul(capacity, std::size_t{3});
+	if (!scaled)
+		return true;
+	checked_size_result_t needed = checked_divide_round_up(scaled.value, std::size_t{2});
+	if (!needed)
+		return true;
+	checked_size_result_t slots = checked_ceil2(needed.value);
+	if (!slots)
+		return true;
+	checked_size_result_t buckets = checked_divide_round_up(slots.value, std::size_t{64});
+	if (!buckets)
+		return true;
+	checked_size_result_t bytes = checked_mul(buckets.value, std::size_t{64 * sizeof(key_table_slot_mirror) + 16});
+	if (!bytes)
+		return true;
+	// volatile keeps the allocation observable: without it clang folds a malloc that is only
+	// null-checked and freed into "always succeeds" and the probe disappears.
+	void *volatile probe = std::malloc(bytes.value);
+	if (probe == nullptr)
+		return false;
+	std::free(probe);
+	return true;
+}
+} // namespace
+
+extern "C" {
+
+// These three read static data and touch no index.
+char const *usearch_version(void)
+{
+	return usearch_core_version();
+}
+
+char const *usearch_hardware_acceleration_compiled(void)
+{
+	return usearch_core_hardware_acceleration_compiled();
+}
+
+char const *usearch_hardware_acceleration_available(void)
+{
+	return usearch_core_hardware_acceleration_available();
+}
+
+usearch_index_t usearch_init(usearch_init_options_t *options, usearch_error_t *error)
+{
+	return guarded<usearch_index_t>(error, nullptr, [&] { return usearch_core_init(options, error); });
+}
+
+void usearch_free(usearch_index_t index, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_free(index, error); });
+}
+
+size_t usearch_serialized_length(usearch_index_t index, usearch_error_t *error)
+{
+	return guarded<size_t>(error, 0, [&] { return usearch_core_serialized_length(index, error); });
+}
+
+void usearch_save(usearch_index_t index, char const *path, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_save(index, path, error); });
+}
+
+void usearch_load(usearch_index_t index, char const *path, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_load(index, path, error); });
+}
+
+void usearch_view(usearch_index_t index, char const *path, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_view(index, path, error); });
+}
+
+void usearch_metadata(char const *path, usearch_init_options_t *options, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_metadata(path, options, error); });
+}
+
+void usearch_save_buffer(usearch_index_t index, void *buffer, size_t length, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_save_buffer(index, buffer, length, error); });
+}
+
+void usearch_load_buffer(usearch_index_t index, void const *buffer, size_t length, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_load_buffer(index, buffer, length, error); });
+}
+
+void usearch_view_buffer(usearch_index_t index, void const *buffer, size_t length, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_view_buffer(index, buffer, length, error); });
+}
+
+void usearch_metadata_buffer(void const *buffer, size_t length, usearch_init_options_t *options, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_metadata_buffer(buffer, length, options, error); });
+}
+
+size_t usearch_size(usearch_index_t index, usearch_error_t *error)
+{
+	return guarded<size_t>(error, 0, [&] { return usearch_core_size(index, error); });
+}
+
+size_t usearch_capacity(usearch_index_t index, usearch_error_t *error)
+{
+	return guarded<size_t>(error, 0, [&] { return usearch_core_capacity(index, error); });
+}
+
+size_t usearch_dimensions(usearch_index_t index, usearch_error_t *error)
+{
+	return guarded<size_t>(error, 0, [&] { return usearch_core_dimensions(index, error); });
+}
+
+size_t usearch_connectivity(usearch_index_t index, usearch_error_t *error)
+{
+	return guarded<size_t>(error, 0, [&] { return usearch_core_connectivity(index, error); });
+}
+
+size_t usearch_expansion_add(usearch_index_t index, usearch_error_t *error)
+{
+	return guarded<size_t>(error, 0, [&] { return usearch_core_expansion_add(index, error); });
+}
+
+size_t usearch_expansion_search(usearch_index_t index, usearch_error_t *error)
+{
+	return guarded<size_t>(error, 0, [&] { return usearch_core_expansion_search(index, error); });
+}
+
+size_t usearch_memory_usage(usearch_index_t index, usearch_error_t *error)
+{
+	return guarded<size_t>(error, 0, [&] { return usearch_core_memory_usage(index, error); });
+}
+
+char const *usearch_hardware_acceleration(usearch_index_t index, usearch_error_t *error)
+{
+	return guarded<char const *>(error, "", [&] { return usearch_core_hardware_acceleration(index, error); });
+}
+
+void usearch_change_expansion_add(usearch_index_t index, size_t expansion, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_change_expansion_add(index, expansion, error); });
+}
+
+void usearch_change_expansion_search(usearch_index_t index, size_t expansion, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_change_expansion_search(index, expansion, error); });
+}
+
+void usearch_change_threads_add(usearch_index_t index, size_t threads, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_change_threads_add(index, threads, error); });
+}
+
+void usearch_change_threads_search(usearch_index_t index, size_t threads, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_change_threads_search(index, threads, error); });
+}
+
+void usearch_change_metric_kind(usearch_index_t index, usearch_metric_kind_t kind, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_change_metric_kind(index, kind, error); });
+}
+
+void usearch_change_metric(usearch_index_t index, usearch_metric_t metric, void *state, usearch_metric_kind_t kind, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_change_metric(index, metric, state, kind, error); });
+}
+
+void usearch_reserve(usearch_index_t index, size_t capacity, usearch_error_t *error)
+{
+	// Only growth is probed: a request at or below the current capacity is a no-op in the core
+	// unless removed entries are waiting to be reclaimed, and must not be refused because a second
+	// table would not fit beside the first. The reclaim itself allocates inside a noexcept function
+	// and cannot be probed from here.
+	usearch_error_t probe_error = nullptr;
+	size_t current = guarded<size_t>(&probe_error, 0, [&] { return usearch_core_capacity(index, &probe_error); });
+	if (probe_error == nullptr && capacity > current && !key_table_allocatable(capacity)) {
+		if (error != nullptr)
+			*error = "Out of memory!";
+		return;
+	}
+	guarded_void(error, [&] { usearch_core_reserve(index, capacity, error); });
+}
+
+void usearch_add(usearch_index_t index, usearch_key_t key, void const *vector, usearch_scalar_kind_t vector_kind, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_add(index, key, vector, vector_kind, error); });
+}
+
+bool usearch_contains(usearch_index_t index, usearch_key_t key, usearch_error_t *error)
+{
+	return guarded<bool>(error, false, [&] { return usearch_core_contains(index, key, error); });
+}
+
+size_t usearch_count(usearch_index_t index, usearch_key_t key, usearch_error_t *error)
+{
+	return guarded<size_t>(error, 0, [&] { return usearch_core_count(index, key, error); });
+}
+
+size_t usearch_search(usearch_index_t index, void const *query_vector, usearch_scalar_kind_t query_kind, size_t count, usearch_key_t *keys,
+					  usearch_distance_t *distances, usearch_error_t *error)
+{
+	return guarded<size_t>(error, 0, [&] { return usearch_core_search(index, query_vector, query_kind, count, keys, distances, error); });
+}
+
+size_t usearch_filtered_search(usearch_index_t index, void const *query_vector, usearch_scalar_kind_t query_kind, size_t count,
+							   usearch_filtered_search_callback_t filter, void *filter_state, usearch_key_t *keys, usearch_distance_t *distances,
+							   usearch_error_t *error)
+{
+	return guarded<size_t>(error, 0, [&] {
+		return usearch_core_filtered_search(index, query_vector, query_kind, count, filter, filter_state, keys, distances, error);
+	});
+}
+
+size_t usearch_get(usearch_index_t index, usearch_key_t key, size_t count, void *vector, usearch_scalar_kind_t vector_kind, usearch_error_t *error)
+{
+	return guarded<size_t>(error, 0, [&] { return usearch_core_get(index, key, count, vector, vector_kind, error); });
+}
+
+size_t usearch_remove(usearch_index_t index, usearch_key_t key, usearch_error_t *error)
+{
+	return guarded<size_t>(error, 0, [&] { return usearch_core_remove(index, key, error); });
+}
+
+size_t usearch_rename(usearch_index_t index, usearch_key_t from, usearch_key_t to, usearch_error_t *error)
+{
+	return guarded<size_t>(error, 0, [&] { return usearch_core_rename(index, from, to, error); });
+}
+
+usearch_distance_t usearch_distance(void const *vector_first, void const *vector_second, usearch_scalar_kind_t scalar_kind, size_t dimensions,
+									usearch_metric_kind_t metric_kind, usearch_error_t *error)
+{
+	return guarded<usearch_distance_t>(error, 0.0f, [&] {
+		return usearch_core_distance(vector_first, vector_second, scalar_kind, dimensions, metric_kind, error);
+	});
+}
+
+void usearch_exact_search(void const *dataset, size_t dataset_size, size_t dataset_stride, void const *queries, size_t queries_size,
+						  size_t queries_stride, usearch_scalar_kind_t scalar_kind, size_t dimensions, usearch_metric_kind_t metric_kind, size_t count,
+						  size_t threads, usearch_key_t *keys, size_t keys_stride, usearch_distance_t *distances, size_t distances_stride,
+						  usearch_error_t *error)
+{
+	guarded_void(error, [&] {
+		usearch_core_exact_search(dataset, dataset_size, dataset_stride, queries, queries_size, queries_stride, scalar_kind, dimensions, metric_kind,
+								  count, threads, keys, keys_stride, distances, distances_stride, error);
+	});
+}
+
+void usearch_clear(usearch_index_t index, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_core_clear(index, error); });
+}
+}
 
 // The bridge owns the C-visible surface, so this file is also where the C API's
 // missing pieces live. usearch_distance() takes raw buffers and a scalar kind
@@ -38,7 +445,7 @@
 
 extern "C" usearch_index_t usearch_php_empty_index(void)
 {
-	return new (std::nothrow) index_dense_t();
+	return guarded<usearch_index_t>(nullptr, nullptr, [] { return static_cast<usearch_index_t>(new (std::nothrow) index_dense_t()); });
 }
 
 extern "C" void usearch_php_index_kinds(usearch_index_t index, usearch_metric_kind_t *metric, usearch_scalar_kind_t *scalar)
@@ -79,7 +486,7 @@ static serialization_result_t usearch_php_save_custom_stream(index_dense_t const
 	});
 }
 
-extern "C" void usearch_php_save_custom(usearch_index_t index, char const *path, void *buffer, size_t length, usearch_error_t *error)
+static void usearch_php_save_custom_unguarded(usearch_index_t index, char const *path, void *buffer, size_t length, usearch_error_t *error)
 {
 	auto const &dense = *static_cast<index_dense_t *>(index);
 	if (path != nullptr) {
@@ -113,6 +520,11 @@ extern "C" void usearch_php_save_custom(usearch_index_t index, char const *path,
 		*error = result.error.release();
 	else if (length != 0)
 		*error = "Unexpected custom index serialization length";
+}
+
+extern "C" void usearch_php_save_custom(usearch_index_t index, char const *path, void *buffer, size_t length, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_php_save_custom_unguarded(index, path, buffer, length, error); });
 }
 
 struct usearch_php_dense_layout {
@@ -189,8 +601,8 @@ static void usearch_php_load_checked(index_dense_t &index, size_t length, read_a
 		*error = result.error.release();
 }
 
-extern "C" void usearch_php_restore_index(usearch_index_t handle, char const *path, void const *buffer, size_t length,
-										  bool view, usearch_error_t *error)
+static void usearch_php_restore_index_unguarded(usearch_index_t handle, char const *path, void const *buffer, size_t length, bool view,
+												usearch_error_t *error)
 {
 	auto &index = *static_cast<index_dense_t *>(handle);
 	if (path && !view) {
@@ -246,6 +658,12 @@ extern "C" void usearch_php_restore_index(usearch_index_t handle, char const *pa
 		*error = result.error.release();
 }
 
+extern "C" void usearch_php_restore_index(usearch_index_t handle, char const *path, void const *buffer, size_t length, bool view,
+										  usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_php_restore_index_unguarded(handle, path, buffer, length, view, error); });
+}
+
 extern "C" size_t usearch_php_bytes_per_vector(int scalar_kind, size_t dimensions)
 {
 	scalar_kind_t kind = scalar_kind_to_cpp((usearch_scalar_kind_t)scalar_kind);
@@ -255,7 +673,7 @@ extern "C" size_t usearch_php_bytes_per_vector(int scalar_kind, size_t dimension
 	return (dimensions * bits + (CHAR_BIT - 1)) / CHAR_BIT;
 }
 
-extern "C" int usearch_php_quantize(void const *from, size_t dimensions, int scalar_kind, void *to)
+static int usearch_php_quantize_unguarded(void const *from, size_t dimensions, int scalar_kind, void *to)
 {
 	byte_t const *in = (byte_t const *)from;
 	byte_t *out = (byte_t *)to;
@@ -297,7 +715,12 @@ extern "C" int usearch_php_quantize(void const *from, size_t dimensions, int sca
 #undef USEARCH_PHP_CAST
 }
 
-extern "C" int usearch_php_index_distance(usearch_index_t index, void const *a, void const *b, double *out)
+extern "C" int usearch_php_quantize(void const *from, size_t dimensions, int scalar_kind, void *to)
+{
+	return guarded<int>(nullptr, -1, [&] { return usearch_php_quantize_unguarded(from, dimensions, scalar_kind, to); });
+}
+
+static int usearch_php_index_distance_unguarded(usearch_index_t index, void const *a, void const *b, double *out)
 {
 	index_dense_t *dense = (index_dense_t *)index;
 	if (dense == nullptr || a == nullptr || b == nullptr || out == nullptr)
@@ -309,6 +732,11 @@ extern "C" int usearch_php_index_distance(usearch_index_t index, void const *a, 
 	// does to them.
 	*out = (double)dense->metric()((byte_t const *)a, (byte_t const *)b);
 	return 0;
+}
+
+extern "C" int usearch_php_index_distance(usearch_index_t index, void const *a, void const *b, double *out)
+{
+	return guarded<int>(nullptr, -1, [&] { return usearch_php_index_distance_unguarded(index, a, b, out); });
 }
 
 #if defined(USEARCH_PHP_STATIC_CXX_RUNTIME)

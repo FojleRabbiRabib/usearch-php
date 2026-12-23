@@ -95,6 +95,12 @@ the release notes. 0.1.0 vendored USearch 2.26.2.
   leaking it.
 - `Usearch\Index` is `final` at run time, as its stub already declared, so a subclass is refused.
 - The `multi` option accepts only a boolean; the string `"false"` used to enable it.
+- Calls into the native core now catch C++ exceptions and raise them as `Usearch\Exception`
+  (`Native index failure: …`); the vendored core keeps its assertions enabled and they throw,
+  which used to end the process. `Index::metadataBuffer('')` and a `reserve()` (or `add()` growth)
+  the allocator cannot serve raise instead of aborting. A damaged graph in an index file, or memory
+  exhaustion while the key table reclaims removed entries, can still end the process;
+  `docs/security.md` now says so and tells readers to load only trusted index files.
 
 ## 0.2.0 - 2026-10-04
 

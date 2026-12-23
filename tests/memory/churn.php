@@ -25,6 +25,26 @@ if ($tmp === false) {
 
 const ITERATIONS = 200;
 
+/* An index whose graph holds one damaged byte: it loads, and the next insertion makes the core throw
+ * a C++ exception that the bridge must turn into Usearch\Exception without leaking. */
+mt_srand(11);
+$damagedOptions = ['dimensions' => 16, 'metric' => Metric::Cosine, 'connectivity' => 8];
+$damagedSource = new Index($damagedOptions);
+for ($k = 1; $k <= 200; $k++) {
+    $row = [];
+    for ($d = 0; $d < 16; $d++) {
+        $row[] = mt_rand(0, 1000) / 1000.0;
+    }
+    $damagedSource->add($k, $row);
+}
+$damagedBytes = $damagedSource->saveBuffer();
+if (strlen($damagedBytes) !== 30064 || $damagedBytes[19795] !== "\x00") {
+    fwrite(STDERR, "FAIL: the damaged-graph fixture moved (length " . strlen($damagedBytes) . ")\n");
+    exit(1);
+}
+$damagedBytes[19795] = "\x92";
+unset($damagedSource, $row);
+
 for ($i = 0; $i < ITERATIONS; $i++) {
     $idx = new Index([
         'dimensions' => 8,
@@ -255,6 +275,17 @@ for ($i = 0; $i < ITERATIONS; $i++) {
         unset($victim);
     }
     unset($bytes);
+
+    /* A native exception during a mutation raises, and the object still frees cleanly. */
+    $damaged = new Index($damagedOptions);
+    $damaged->loadBuffer($damagedBytes);
+    try {
+        $damaged->add(100001, array_fill(0, 16, 0.5));
+        fwrite(STDERR, "FAIL: the damaged index accepted an insertion\n");
+        exit(1);
+    } catch (\Usearch\Exception $e) {
+    }
+    unset($damaged);
 
     unset($idx);
 }

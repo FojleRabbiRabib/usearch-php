@@ -6,26 +6,32 @@ Threat model, boundary rules, and operational safeguards for in-process vector s
 
 ## 1. Threat model
 
-The extension runs in the host PHP process (CLI or php-fpm worker). Vectors and index files are
-treated as **untrusted input** when they originate from callers or disk.
+The extension runs in the host PHP process (CLI or php-fpm worker). Vectors from callers are
+treated as **untrusted input**. Index files are checked as far as the table below says, but the
+neighbour graph inside them is not validated, so load only files you trust.
 
 | Asset | Attack vector | Mitigation |
 |---|---|---|
-| Process memory | Corrupt/malicious index file | Header validation; size and bounds checks in upstream loader; fail-closed on corrupt metadata. |
-| Host heap | Enormous capacity reservation | `reserve()` and index creation fail closed when memory allocation fails; raises `Usearch\Exception`, never terminates the process. |
-| Stability | Mutation on `view()` (mmap) | Checked at the Zend layer (`read_only` guard) before any C API call; converts SIGSEGV on `PROT_READ` into a catchable exception. |
+| Process memory | Corrupt/malicious index file | The file header, vector matrix size and row width are validated before anything is allocated or mapped. **The serialized graph is not validated**: a corrupt graph is usually refused with `Usearch\Exception`, but it can also crash the process, so load only index files you wrote or otherwise trust (see §2). |
+| Host heap | Enormous capacity reservation | `reserve()` (and the growth `add()` performs) asks the allocator for the key table first and raises `Usearch\Exception` ("Out of memory!") when it cannot be served; thread counts and index creation fail closed the same way. Memory the host grants but cannot back (overcommit) is not detected, and neither is the same-size table the core allocates to reclaim removed entries: `add()`, `reserve()` or a thread setter on an index that has seen heavy `remove()` churn can still end the process when memory is exhausted. |
+| Stability | Mutation on `view()` (mmap) | Checked at the Zend layer (the `read_only` guard) before any native call, so a mutation of a viewed index raises `Usearch\Exception` instead of writing to the read-only mapping. |
 | Data integrity | Vector length mismatches | Strict length check against index `dimensions` before touching memory; raises `ValueError` with actual and expected sizes. |
 | Floating-point | NaN / Inf components | Accepted and passed to upstream; the distance function determines output. Upstream bounds distance values per metric space. |
-| Process safety | C++ exceptions | Wrapped in the bridge; every C++ exception is caught and converted to a `usearch_error_t` string before returning to C. **No C++ exception ever crosses into PHP.** |
+| Process safety | C++ exceptions | Every call into the native core goes through a bridge wrapper that catches any C++ exception and raises it as `Usearch\Exception` (`Native index failure: …`). The vendored core keeps its internal assertions enabled, and they throw. Two hazards remain outside that net: a throw inside a core function that upstream declares `noexcept` (allocation inside the key table, reading a file's graph) cannot be caught and ends the process, and a damaged graph can send the core out of bounds. Both are why only trusted index files should be loaded (see the first row). After a native failure while mutating an index (`add()`, `remove()`, `rename()`), discard that index. |
 
 ---
 
-## 2. Safe loading of untrusted index files
+## 2. Loading index files
 
+- **Load only trusted index files.** Metadata and vector-matrix checks catch truncation and wrong
+  dimensions, but the neighbour graph that follows is read as written, so a deliberately damaged
+  file can still crash the process. Load files your own code produced, and keep them where nobody
+  else can write.
 - **Inspect metadata first:** call `Index::metadata($path)` before `load()` or `view()`. It validates
   the file header without reading the full vector graph.
 - **Prefer `view()` over `load()` for shared serving:** memory-mapped pages cannot be modified,
-  and the kernel discards them under memory pressure without swapping.
+  and the kernel discards them under memory pressure without swapping. A view does not make an
+  untrusted file safe; the graph is read in place and is not validated either.
 - **Restore custom metrics explicitly:** custom indexes saved by this extension use the unknown metric
   marker. After loading, reinstall the original callable before adding, searching, or measuring distance.
   Read-only views reject the marker. For files written by older versions with a built-in label, use a
@@ -34,7 +40,7 @@ treated as **untrusted input** when they originate from callers or disk.
   the input and that its declared row width matches the dimensions and scalar format. File loads
   require a seekable input. Keep a file backing a view immutable for the view's lifetime.
 - **Verify file sizes:** `serializedLength()` on a healthy index matches the file size. Abnormally
-  small or truncated files fail in `usearch_load` and raise `Usearch\Exception`.
+  small or truncated files fail in `load()` and `view()` and raise `Usearch\Exception`.
 
 ---
 
