@@ -53,8 +53,8 @@ if [ -z "$HEADER" ]; then
 	exit 1
 fi
 DECLARED="$(grep 'USEARCH_EXPORT' "$HEADER" | grep -v 'typedef' | grep -oE 'usearch_[a-z0-9_]+ *\(' | tr -d ' (' | sort -u)"
-RENAMED="$(grep -oE '^#define usearch_[a-z0-9_]+ usearch_core_' "$ROOT/usearch_bridge.cpp" | grep -oE 'usearch_[a-z0-9_]+ ' | tr -d ' ' | sort -u)"
-RESTORED="$(grep -oE '^#undef usearch_[a-z0-9_]+' "$ROOT/usearch_bridge.cpp" | grep -oE 'usearch_[a-z0-9_]+' | sort -u)"
+RENAMED="$(grep -oE '^[[:space:]]*#define usearch_[a-z0-9_]+ usearch_core_' "$ROOT/usearch_bridge.cpp" | grep -oE 'usearch_[a-z0-9_]+ ' | tr -d ' ' | sort -u)"
+RESTORED="$(grep -oE '^[[:space:]]*#undef usearch_[a-z0-9_]+' "$ROOT/usearch_bridge.cpp" | grep -oE 'usearch_[a-z0-9_]+' | sort -u)"
 if [ -z "$DECLARED" ] || [ "$DECLARED" != "$RENAMED" ] || [ "$DECLARED" != "$RESTORED" ]; then
 	echo "FAIL: the bridge rename list differs from the entry points in $HEADER:" >&2
 	diff <(printf '%s\n' "$DECLARED") <(printf '%s\n' "$RENAMED") >&2 || true

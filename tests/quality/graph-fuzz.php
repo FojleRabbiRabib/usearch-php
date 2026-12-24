@@ -57,6 +57,14 @@ function buildBase(int $seed): array
 function child(string $mode, string $path, int $dimensions): int
 {
     try {
+        try {
+            // metadata() reads the same header without the restore checks.
+            if (!is_bool(Index::metadata($path)['multi'])) {
+                throw new LogicException('metadata() returned a multi flag that is not a bool');
+            }
+        } catch (Usearch\Exception) {
+            // A refusal is fine; the restore below is judged on its own.
+        }
         $index = new Index(['dimensions' => 16, 'metric' => Metric::Cosine, 'connectivity' => 8]);
         $mode === 'view' ? $index->view($path) : $index->load($path);
         $query = array_fill(0, $dimensions, 0.5);
@@ -209,6 +217,10 @@ foreach (METRIC_CODES as $metric) {
         $mutant = substr_replace($mutant, pack('P', $dimensions), $from + 33, 8);
         $check("metric $metric scalar $kind", $mutant, $dimensions);
     }
+}
+// The multi byte, which random edits reach about once in a thousand mutants.
+foreach ([2, 0x80] as $flag) {
+    $check("multi flag $flag", substr_replace($base, chr($flag), $from + 41, 1), 16);
 }
 unlink($path);
 rmdir($dir);

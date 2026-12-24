@@ -250,9 +250,51 @@ void usearch_view(usearch_index_t index, char const *path, usearch_error_t *erro
 	guarded_void(error, [&] { usearch_core_view(index, path, error); });
 }
 
+} // extern "C"
+
+namespace
+{
+// Where the multi flag sits in the dense header: the 13 versioning bytes, four 1-byte kinds and
+// three 8-byte counters come first (see index_dense_head_t).
+constexpr size_t offsetof_multi_flag = 13 + 4 + 3 * 8;
+
+// The core's two metadata functions copy the multi byte of an unchecked file into a bool, which
+// hands PHP a value that is neither true nor false. Fill the options here and check the byte first.
+void fill_metadata(index_dense_metadata_result_t result, usearch_init_options_t *options, usearch_error_t *error)
+{
+	if (!result) {
+		*error = result.error.release();
+		return;
+	}
+	auto multi = static_cast<unsigned char>(result.head_buffer[offsetof_multi_flag]);
+	if (multi > 1) {
+		*error = "Index metadata has an invalid multi flag";
+		return;
+	}
+	std::uint64_t dimensions = result.head.dimensions;
+	if (dimensions == 0 || dimensions > static_cast<std::uint64_t>((std::numeric_limits<std::ptrdiff_t>::max)())) {
+		*error = "Index metadata has invalid vector dimensions or scalar kind";
+		return;
+	}
+	// The core converts the kinds of a pre-2.10 header when it reads a file, but not a buffer. The
+	// conversion leaves a current header alone, so applying it again is harmless.
+	fix_pre_2_10_metadata(result.head);
+	options->metric_kind = metric_kind_to_c(result.head.kind_metric);
+	options->quantization = scalar_kind_to_c(result.head.kind_scalar);
+	options->dimensions = static_cast<size_t>(dimensions);
+	options->multi = multi != 0;
+	options->connectivity = 0;
+	options->expansion_add = 0;
+	options->expansion_search = 0;
+	options->metric = nullptr;
+}
+} // namespace
+
+extern "C" {
+
 void usearch_metadata(char const *path, usearch_init_options_t *options, usearch_error_t *error)
 {
-	guarded_void(error, [&] { usearch_core_metadata(path, options, error); });
+	guarded_void(error, [&] { fill_metadata(index_dense_metadata_from_path(path), options, error); });
 }
 
 void usearch_save_buffer(usearch_index_t index, void *buffer, size_t length, usearch_error_t *error)
@@ -272,7 +314,10 @@ void usearch_view_buffer(usearch_index_t index, void const *buffer, size_t lengt
 
 void usearch_metadata_buffer(void const *buffer, size_t length, usearch_init_options_t *options, usearch_error_t *error)
 {
-	guarded_void(error, [&] { usearch_core_metadata_buffer(buffer, length, options, error); });
+	guarded_void(error, [&] {
+		memory_mapped_file_t input(const_cast<byte_t *>(static_cast<byte_t const *>(buffer)), length);
+		fill_metadata(index_dense_metadata_from_buffer(input), options, error);
+	});
 }
 
 size_t usearch_size(usearch_index_t index, usearch_error_t *error)
@@ -729,10 +774,6 @@ struct usearch_php_graph_checker {
 	}
 };
 
-// Where the multi flag sits in the dense header: the 13 versioning bytes, four 1-byte kinds and
-// three 8-byte counters come first (see index_dense_head_t).
-static constexpr size_t offsetof_multi_flag = 13 + 4 + 3 * 8;
-
 template <typename read_at_t>
 static usearch_error_t usearch_php_check_dense_layout(size_t length, read_at_t &&read_at, usearch_php_dense_layout &layout)
 {
@@ -786,7 +827,7 @@ static usearch_error_t usearch_php_check_dense_layout(size_t length, read_at_t &
 	if (head.kind_metric == metric_kind_t::haversine_k && dimensions.value < 2)
 		return "Index metric needs at least 2 dimensions";
 	// A flag holding anything but 0 or 1 is not a valid bool for the core to read.
-	if (layout.header[offsetof_multi_flag] > 1)
+	if (static_cast<unsigned char>(layout.header[offsetof_multi_flag]) > 1)
 		return "Index metadata has an invalid multi flag";
 	return nullptr;
 }

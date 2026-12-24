@@ -39,12 +39,33 @@ for ($k = 1; $k <= 200; $k++) {
     $damagedSource->add($k, $row);
 }
 $damagedBytes = $damagedSource->saveBuffer();
-if (strlen($damagedBytes) !== 30064 || $damagedBytes[19795] !== "\x00") {
+/* Node levels, and so every offset after them, differ from one machine to another: locate node 83 by
+ * reading the file. The graph follows the vector matrix and the 64-byte dense header: a 40-byte
+ * header, one u16 level per node, then the records. */
+$fields = static function (string $format, int $offset) use ($damagedBytes): array {
+    $values = unpack($format, $damagedBytes, $offset);
+    if ($values === false) {
+        fwrite(STDERR, "FAIL: the damaged-graph fixture is too short to read\n");
+        exit(1);
+    }
+    return array_values($values);
+};
+[$rows, $columns] = $fields('V2', 0);
+$graph = 8 + $rows * $columns + 64;
+[$size, $connectivity, $connectivityBase] = $fields('P3', $graph);
+$levels = $fields('v' . $size, $graph + 40);
+$record = $graph + 40 + 2 * $size;
+for ($slot = 0; $slot < 83; ++$slot) {
+    $record += 10 + 4 + 4 * $connectivityBase + $levels[$slot] * (4 + 4 * $connectivity);
+}
+/* The high byte of the level stored in that record. */
+$damagedAt = $record + 9;
+if ($rows !== 200 || $size !== 200 || $damagedBytes[$damagedAt] !== "\x00") {
     fwrite(STDERR, "FAIL: the damaged-graph fixture moved (length " . strlen($damagedBytes) . ")\n");
     exit(1);
 }
-$damagedBytes[19795] = "\x92";
-unset($damagedSource, $row);
+$damagedBytes[$damagedAt] = "\x92";
+unset($damagedSource, $row, $levels, $fields);
 
 for ($i = 0; $i < ITERATIONS; $i++) {
     $idx = new Index([
@@ -285,7 +306,7 @@ for ($i = 0; $i < ITERATIONS; $i++) {
             fwrite(STDERR, "FAIL: $entrance accepted a damaged graph\n");
             exit(1);
         } catch (\Usearch\Exception $e) {
-            if (!str_starts_with($e->getMessage(), 'Index graph ')) {
+            if ($e->getMessage() !== 'Index graph node level does not match its record') {
                 fwrite(STDERR, "FAIL: unexpected refusal: " . $e->getMessage() . "\n");
                 exit(1);
             }

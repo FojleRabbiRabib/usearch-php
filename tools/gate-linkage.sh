@@ -25,6 +25,10 @@ if [ "$(uname -s)" != "Linux" ]; then
 	exit 0
 fi
 
+for tool in readelf objdump nm; do
+	command -v "$tool" >/dev/null 2>&1 || { echo "FAIL: $tool is required by the linkage gate" >&2; exit 1; }
+done
+
 # 1. Only the C library family may be NEEDED (glibc, or musl's single libc).
 NEEDED="$(readelf -dW "$MODULE" | grep -oE 'Shared library: \[[^]]+\]' | grep -oE '\[[^]]+\]' | tr -d '[]')"
 UNEXPECTED="$(printf '%s\n' "$NEEDED" | grep -vE '^(libc\.so\.6|libm\.so\.6|libdl\.so\.2|libpthread\.so\.0|librt\.so\.1|ld-linux-[a-z0-9_-]+\.so\.[0-9]+|libc\.musl-[a-z0-9_]+\.so\.1)$' | grep -v '^$' || true)"
@@ -36,9 +40,6 @@ fi
 
 # The dynamic symbol table is captured once: a pipeline into `grep -q` under pipefail
 # reports the producer's SIGPIPE as "no match" and would let a failing check pass.
-for tool in objdump nm; do
-	command -v "$tool" >/dev/null 2>&1 || { echo "FAIL: $tool is required by the linkage gate" >&2; exit 1; }
-done
 DYNSYMS="$(objdump -T "$MODULE")"
 UNDEFINED="$(nm -D --undefined-only "$MODULE")"
 

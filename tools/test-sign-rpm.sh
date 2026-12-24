@@ -19,6 +19,9 @@ shift || true
 IMAGES=("$@")
 [ "${#IMAGES[@]}" -gt 0 ] || IMAGES=(almalinux:8 almalinux:9 almalinux:10 fedora:44)
 
+# The refusal cases read signatures on this host; without rpm they could not tell signed from not.
+command -v rpm >/dev/null 2>&1 || { echo "FAIL: rpm is required on the host running this test" >&2; exit 1; }
+
 shopt -s nullglob
 srcs=("$SRC"/*.rpm)
 [ "${#srcs[@]}" -gt 0 ] || { echo "FAIL: no rpm in $SRC (build with tools/build-rpm.sh)" >&2; exit 1; }

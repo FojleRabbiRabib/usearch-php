@@ -115,6 +115,10 @@ the release notes. 0.1.0 vendored USearch 2.26.2.
   probed before the core builds it. Under `ulimit -v` with a 12.7 MB file the process still ends in a
   band of about 125 KB. `view()` is not protected and still ends the process in a band of about 2 MB.
   A header that declares zero dimensions is refused.
+- `metadata()` and `metadataBuffer()` refuse a `multi` flag that is not a bool. They used to hand
+  PHP the raw byte as a boolean, which could crash the process. They also refuse zero or
+  out-of-range dimensions (a huge count came back negative), and `metadataBuffer()` now reports the
+  same kinds as `metadata()` for a header written before USearch 2.10.
 - A new damaged-file gate, `tests/quality/graph-fuzz.php`, restores fixed-seed mutants of a saved
   index, and every metric against every scalar kind, in child processes and fails if any is killed.
 - A Haversine index created without `dimensions` stored empty vectors, so every search returned

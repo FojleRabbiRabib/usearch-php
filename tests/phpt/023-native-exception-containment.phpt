@@ -79,6 +79,7 @@ $cases = [
     'another key type' => put($good, $dense + 15, 'C', 11),
     'another slot type' => put($good, $dense + 16, 'C', 11),
     'multi flag that is not a bool' => put($good, $dense + 41, 'C', 2),
+    'multi flag with the high bit set' => put($good, $dense + 41, 'C', 0x80),
     'metric without an implementation for the scalar kind' => put(
         put(put($good, $dense + 13, 'C', ord('h')), $dense + 14, 'C', 23),
         $dense + 33,
@@ -136,6 +137,38 @@ foreach (['loadBuffer', 'viewBuffer'] as $name) {
         echo "$name: accepted\n";
     } catch (Exception $e) {
         echo "$name: ", $e->getMessage(), "\n";
+    }
+}
+
+echo "-- metadata refuses a multi flag that is not a bool\n";
+foreach ([2, 6, 0x80] as $flag) {
+    $bad = put($good, $dense + 41, 'C', $flag);
+    $meta = tempnam(sys_get_temp_dir(), 'usearch-meta-');
+    file_put_contents($meta, $bad);
+    foreach (['metadata' => $meta, 'metadataBuffer' => $bad] as $name => $input) {
+        try {
+            Index::$name($input);
+            echo "$name: accepted\n";
+        } catch (Exception $e) {
+            echo "$name: ", $e->getMessage(), "\n";
+        }
+    }
+    unlink($meta);
+}
+var_dump(Index::metadataBuffer($good)['multi']);
+
+/* Kinds 5, 8, 9 under version 2.9 are the old numbering of the current ones. */
+$old = substr_replace(substr_replace($good, pack('v', 9), $dense + 9, 2), "\x05\x08\x09", $dense + 14, 3);
+$meta = tempnam(sys_get_temp_dir(), 'usearch-meta-');
+file_put_contents($meta, $old);
+var_dump(Index::metadata($meta)['quantization'] === Index::metadataBuffer($old)['quantization']);
+unlink($meta);
+foreach ([0, -1] as $dimensions) {
+    try {
+        Index::metadataBuffer(put($good, $dense + 33, 'P', $dimensions));
+        echo "accepted\n";
+    } catch (Exception $e) {
+        echo $e->getMessage(), "\n";
     }
 }
 
@@ -256,6 +289,11 @@ load: Index metadata has an invalid multi flag
 view: Index metadata has an invalid multi flag
 loadBuffer: Index metadata has an invalid multi flag
 viewBuffer: Index metadata has an invalid multi flag
+-- multi flag with the high bit set
+load: Index metadata has an invalid multi flag
+view: Index metadata has an invalid multi flag
+loadBuffer: Index metadata has an invalid multi flag
+viewBuffer: Index metadata has an invalid multi flag
 -- metric without an implementation for the scalar kind
 load: Index metric does not support its scalar kind
 view: Index metric does not support its scalar kind
@@ -269,6 +307,17 @@ viewBuffer: Index metric does not support its scalar kind
 -- an index without vectors that claims zero dimensions
 loadBuffer: Index metadata has invalid vector dimensions or scalar kind
 viewBuffer: Index metadata has invalid vector dimensions or scalar kind
+-- metadata refuses a multi flag that is not a bool
+metadata: Index metadata has an invalid multi flag
+metadataBuffer: Index metadata has an invalid multi flag
+metadata: Index metadata has an invalid multi flag
+metadataBuffer: Index metadata has an invalid multi flag
+metadata: Index metadata has an invalid multi flag
+metadataBuffer: Index metadata has an invalid multi flag
+bool(false)
+bool(true)
+Index metadata has invalid vector dimensions or scalar kind
+Index metadata has invalid vector dimensions or scalar kind
 -- an empty buffer has no metadata
 Usearch\Exception: cannot read metadata from an empty buffer
 int(16)
