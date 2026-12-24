@@ -7,31 +7,36 @@ Threat model, boundary rules, and operational safeguards for in-process vector s
 ## 1. Threat model
 
 The extension runs in the host PHP process (CLI or php-fpm worker). Vectors from callers are
-treated as **untrusted input**. Index files are checked as far as the table below says, but the
-neighbour graph inside them is not validated, so load only files you trust.
+treated as **untrusted input**. Index files are checked structurally before the core uses them (see
+the first row), which is meant to keep a damaged file from crashing the process; it does not make the
+contents of a tampered file correct.
 
 | Asset | Attack vector | Mitigation |
 |---|---|---|
-| Process memory | Corrupt/malicious index file | The file header, vector matrix size and row width are validated before anything is allocated or mapped. **The serialized graph is not validated**: a corrupt graph is usually refused with `Usearch\Exception`, but it can also crash the process, so load only index files you wrote or otherwise trust (see §2). |
-| Host heap | Enormous capacity reservation | `reserve()` (and the growth `add()` performs) asks the allocator for the key table first and raises `Usearch\Exception` ("Out of memory!") when it cannot be served; thread counts and index creation fail closed the same way. Memory the host grants but cannot back (overcommit) is not detected, and neither is the same-size table the core allocates to reclaim removed entries: `add()`, `reserve()` or a thread setter on an index that has seen heavy `remove()` churn can still end the process when memory is exhausted. |
+| Process memory | Corrupt/malicious index file | The file header, vector matrix size and row width are validated before the core reads the index, and so are the format version, key and slot types, the `multi` flag, and that the stored metric has an implementation for the stored scalar kind. The serialized graph is then checked on the bytes the core is about to use, by `load()`, `loadBuffer()`, `view()` and `viewBuffer()` alike: sizes agree with the vectors, connectivity and entry point are in range, no node level is negative, absurdly large or in disagreement with its record, every node record fits the input, no neighbour list is longer than its record, and every neighbour is an existing node that reaches the level it is listed at. A file that fails any of these raises `Usearch\Exception` ("Index graph …") and leaves the index you already had intact. The aim is that a damaged file is refused instead of crashing the process, not that its contents are right: a file edited to hold other vectors, keys or plausible links is accepted, so index files should still come from a source you trust. |
+| Host heap | Enormous capacity reservation | `reserve()` (and the growth `add()` performs) asks the allocator for the key table first and raises `Usearch\Exception` ("Out of memory!") when it cannot be served; thread counts and index creation fail closed the same way. Memory the host grants but cannot back (overcommit) is not detected, and neither is the same-size table the core allocates to reclaim removed entries: `add()`, `reserve()` or a thread setter on an index that has seen heavy `remove()` churn can still end the process when memory is exhausted. Opening a file builds the same table. `load()` probes it once the graph has been read and refuses a node it cannot allocate, so under an address-space limit it raises across almost the whole range of limits that are too small; the core allocates working memory after the probe, and in a band of about 125 KB (measured under `ulimit -v` with a 12.7 MB file) the process still ends. `view()` has no such protection, because the core allocates too much between any probe and the table: in a band of about 2 MB for the same file, running out of address space ends the process. The size of that band grows with the index. |
 | Stability | Mutation on `view()` (mmap) | Checked at the Zend layer (the `read_only` guard) before any native call, so a mutation of a viewed index raises `Usearch\Exception` instead of writing to the read-only mapping. |
 | Data integrity | Vector length mismatches | Strict length check against index `dimensions` before touching memory; raises `ValueError` with actual and expected sizes. |
 | Floating-point | NaN / Inf components | Accepted and passed to upstream; the distance function determines output. Upstream bounds distance values per metric space. |
-| Process safety | C++ exceptions | Every call into the native core goes through a bridge wrapper that catches any C++ exception and raises it as `Usearch\Exception` (`Native index failure: …`). The vendored core keeps its internal assertions enabled, and they throw. Two hazards remain outside that net: a throw inside a core function that upstream declares `noexcept` (allocation inside the key table, reading a file's graph) cannot be caught and ends the process, and a damaged graph can send the core out of bounds. Both are why only trusted index files should be loaded (see the first row). After a native failure while mutating an index (`add()`, `remove()`, `rename()`), discard that index. |
+| Process safety | C++ exceptions | Every call into the native core goes through a bridge wrapper that catches any C++ exception and raises it as `Usearch\Exception` (`Native index failure: …`). The vendored core keeps its internal assertions enabled, and they throw. A throw inside a core function that upstream declares `noexcept` cannot be caught and ends the process; the key-table allocation is the known such path (see the capacity row). After a native failure while mutating an index (`add()`, `remove()`, `rename()`), discard that index. |
 
 ---
 
 ## 2. Loading index files
 
-- **Load only trusted index files.** Metadata and vector-matrix checks catch truncation and wrong
-  dimensions, but the neighbour graph that follows is read as written, so a deliberately damaged
-  file can still crash the process. Load files your own code produced, and keep them where nobody
-  else can write.
+- **Prefer files your own code produced.** Truncation, wrong dimensions and a damaged neighbour graph
+  are refused on every entrance, but a file that is structurally sound and deliberately edited is
+  still accepted and can return wrong results. Keep index files where nobody else can write.
+- **Opening reads the whole graph once.** The graph check visits every node record (the vector matrix
+  is not read), so `view()` opens in time proportional to the graph rather than instantly, and on a
+  cold file it brings every graph page into the page cache: about 20 ms for a 120 MB, 300,000-vector
+  file with a warm cache, against about 13 ms before the check. `load()` costs about 10% more.
 - **Inspect metadata first:** call `Index::metadata($path)` before `load()` or `view()`. It validates
   the file header without reading the full vector graph.
 - **Prefer `view()` over `load()` for shared serving:** memory-mapped pages cannot be modified,
-  and the kernel discards them under memory pressure without swapping. A view does not make an
-  untrusted file safe; the graph is read in place and is not validated either.
+  and the kernel discards them under memory pressure without swapping. Keep the file backing a
+  view unchanged for as long as the view exists: the check ran once, when it was opened. That
+  includes saving to the same path from this process; write a new file and rename it into place.
 - **Restore custom metrics explicitly:** custom indexes saved by this extension use the unknown metric
   marker. After loading, reinstall the original callable before adding, searching, or measuring distance.
   Read-only views reject the marker. For files written by older versions with a built-in label, use a

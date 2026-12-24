@@ -189,6 +189,14 @@ PHP_METHOD(Usearch_Index, __construct)
 		zend_throw_error(zend_ce_value_error, "dimensions is required and must be greater than 0");
 		return;
 	}
+	/* Left at zero the core stores empty vectors for Haversine and every distance reads stale memory,
+	 * so the width its two coordinates imply is made explicit. */
+	if (opts.metric_kind == usearch_metric_haversine_k && opts.dimensions == 0) {
+		opts.dimensions = 2;
+	}
+	if (usearch_validate_metric_dims(opts.metric_kind, opts.dimensions) == FAILURE) {
+		return;
+	}
 	/* Checked after the loop because the two options arrive in either order. */
 	if (usearch_validate_metric_scalar(opts.metric_kind, opts.quantization) == FAILURE) {
 		return;
@@ -232,7 +240,7 @@ PHP_METHOD(Usearch_Index, add)
 		return;
 	}
 
-	dims = usearch_effective_dims(handle, intern->metric_kind, &error);
+	dims = usearch_dimensions((usearch_index_t)handle, &error);
 	if (usearch_check_error(&error) == FAILURE) {
 		return;
 	}
@@ -313,7 +321,7 @@ PHP_METHOD(Usearch_Index, search)
 		return;
 	}
 
-	dims = usearch_effective_dims(handle, intern->metric_kind, &error);
+	dims = usearch_dimensions((usearch_index_t)handle, &error);
 	if (usearch_check_error(&error) == FAILURE) {
 		return;
 	}
@@ -447,7 +455,7 @@ PHP_METHOD(Usearch_Index, filteredSearch)
 		return;
 	}
 
-	dims = usearch_effective_dims(handle, intern->metric_kind, &error);
+	dims = usearch_dimensions((usearch_index_t)handle, &error);
 	if (usearch_check_error(&error) == FAILURE) {
 		return;
 	}
@@ -582,6 +590,9 @@ PHP_METHOD(Usearch_Index, exactSearch)
 			return;
 		}
 	}
+	if (usearch_validate_metric_dims(m, dims) == FAILURE) {
+		return;
+	}
 
 	dataset = (float *)safe_emalloc((size_t)n * dims, sizeof(float), 0);
 	for (uint32_t i = 0; i < n; i++) {
@@ -668,7 +679,7 @@ PHP_METHOD(Usearch_Index, get)
 		RETURN_NULL();
 	}
 
-	dims = usearch_effective_dims(handle, intern->metric_kind, &error);
+	dims = usearch_dimensions((usearch_index_t)handle, &error);
 	if (usearch_check_error(&error) == FAILURE) {
 		return;
 	}
@@ -1467,6 +1478,10 @@ PHP_METHOD(Usearch_Index, changeMetric)
 		usearch_validate_metric_scalar(m, intern->scalar_kind) == FAILURE) {
 		return;
 	}
+	size_t index_dims = usearch_dimensions((usearch_index_t)handle, &error);
+	if (usearch_check_error(&error) == FAILURE || usearch_validate_metric_dims(m, index_dims) == FAILURE) {
+		return;
+	}
 
 	usearch_change_metric_kind((usearch_index_t)handle, (usearch_metric_kind_t)m, &error);
 	if (usearch_check_error(&error) == FAILURE) {
@@ -1563,7 +1578,7 @@ PHP_METHOD(Usearch_Index, distance)
 		return;
 	}
 
-	dims = usearch_effective_dims(handle, intern->metric_kind, &error);
+	dims = usearch_dimensions((usearch_index_t)handle, &error);
 	if (usearch_check_error(&error) == FAILURE) {
 		return;
 	}

@@ -37,7 +37,7 @@ boolean. An index is constructed once: calling `__construct()` again raises `Err
 
 | Key | Type | Library default | Meaning |
 |---|---|---|---|
-| `dimensions` | int > 0 | — (**required**) | Vector width. Optional only for the `Haversine` metric. |
+| `dimensions` | int > 0 | — (**required**) | Vector width. Optional only for the `Haversine` metric, where it defaults to 2 (latitude, longitude) and may not be below 2. |
 | `metric` | `Metric` \| int | `Metric::Cosine` | Distance function. |
 | `quantization` | `Scalar` \| int | `Scalar::F32` | Storage precision/compression. |
 | `connectivity` | int | 16 | Max graph degree (M). Higher = more accurate, more memory. |

@@ -32,6 +32,7 @@ php -n -d extension="$MODULE" tests/quality/metrics.php
 valgrind --leak-check=full --error-exitcode=1 php -n -d extension="$MODULE" tests/memory/churn.php
 php -n -d extension="$MODULE" tests/quality/recall.php
 php -n -d extension="$MODULE" tests/quality/interop.php
+php -n -d extension="$MODULE" tests/quality/graph-fuzz.php "$MODULE"
 
 OUT="/out/usearch-php${PHP_VER}-el8-$(uname -m)"
 install -m 0755 "$MODULE" "$OUT.so"

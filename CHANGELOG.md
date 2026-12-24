@@ -7,7 +7,7 @@ Release tags carry the plain extension version (`v0.1.0`), prereleases append
 with a vendored USearch pin, recorded in the tag message, `php_usearch.h`, and
 the release notes. 0.1.0 vendored USearch 2.26.2.
 
-## 0.3.0 - 2026-12-22
+## 0.3.0 - 2026-12-25
 
 ### Added
 - Cross-language index-file interoperability gate: `tests/quality/interop.php` and its C++
@@ -98,9 +98,28 @@ the release notes. 0.1.0 vendored USearch 2.26.2.
 - Calls into the native core now catch C++ exceptions and raise them as `Usearch\Exception`
   (`Native index failure: …`); the vendored core keeps its assertions enabled and they throw,
   which used to end the process. `Index::metadataBuffer('')` and a `reserve()` (or `add()` growth)
-  the allocator cannot serve raise instead of aborting. A damaged graph in an index file, or memory
-  exhaustion while the key table reclaims removed entries, can still end the process;
-  `docs/security.md` now says so and tells readers to load only trusted index files.
+  the allocator cannot serve raise instead of aborting. Memory exhaustion while the key table
+  reclaims removed entries can still end the process; `docs/security.md` says so.
+- `load()`, `loadBuffer()`, `view()` and `viewBuffer()` check the serialized neighbour graph before
+  the core uses it, and raise `Usearch\Exception` ("Index graph …") for sizes that disagree with the
+  vectors, an invalid connectivity or entry point, a negative or mismatched node level, node records
+  that overrun the input, an overlong neighbour list, or a neighbour that is not an existing node at
+  that level. The same entrances now also refuse a `multi` flag that is not a bool, a built-in
+  metric that has no implementation for the stored scalar kind (the first search used to call a null
+  function) and a Haversine index narrower than two scalars. Random edits to a saved index used to
+  crash the process in about two thirds of `load()` calls and four in ten `view()` calls. Opening a
+  view now reads the graph once, which costs time proportional to the graph (about 7 ms more for a
+  120 MB file with a warm page cache), and `load()` takes about 10% longer.
+- `load()` and `loadBuffer()` raise "Out of memory!" where running out of memory used to end the
+  process: a node that cannot be allocated is refused instead of being left null, and the key table is
+  probed before the core builds it. Under `ulimit -v` with a 12.7 MB file the process still ends in a
+  band of about 125 KB. `view()` is not protected and still ends the process in a band of about 2 MB.
+  A header that declares zero dimensions is refused.
+- A new damaged-file gate, `tests/quality/graph-fuzz.php`, restores fixed-seed mutants of a saved
+  index, and every metric against every scalar kind, in child processes and fails if any is killed.
+- A Haversine index created without `dimensions` stored empty vectors, so every search returned
+  distances read from stale memory. It now defaults to two dimensions, and Haversine needs at least
+  two in the constructor, `changeMetric()` and `exactSearch()`.
 
 ## 0.2.0 - 2026-10-04
 

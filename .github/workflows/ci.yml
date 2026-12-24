@@ -52,6 +52,9 @@ jobs:
       - name: Metric-correctness gate
         run: php -n -d extension=modules/usearch.so tests/quality/metrics.php
 
+      - name: Damaged-file gate
+        run: php -n -d extension=modules/usearch.so tests/quality/graph-fuzz.php modules/usearch.so
+
       - name: Run Valgrind memory churn test
         run: |
           valgrind --leak-check=full --error-exitcode=1 \

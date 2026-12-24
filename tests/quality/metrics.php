@@ -264,9 +264,7 @@ check('Ip (identical)', Metric::Ip, $sameA, $sameA, refInnerProduct(...));
 check('Pearson (collinear)', Metric::Pearson, $sameA, $sameB, refPearson(...));
 check('Pearson (unrelated)', Metric::Pearson, $sameA, $unrelated, refPearson(...));
 
-/* Haversine ignores the index's `dimensions` (upstream reports 0), so it is
- * constructed without one; the marshalling layer resolves the implicit
- * width itself. */
+/* Haversine takes a latitude and a longitude, so the width is two. */
 $geoA = [10.0, 20.0];
 $geoB = [-30.0, 45.0];
 check(

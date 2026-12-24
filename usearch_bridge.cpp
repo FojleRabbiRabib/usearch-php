@@ -109,6 +109,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <limits>
+#include <memory>
 #include <new>
 
 // Containment: no C++ exception leaves this translation unit through a wrapper. A failure becomes
@@ -235,6 +237,9 @@ void usearch_save(usearch_index_t index, char const *path, usearch_error_t *erro
 	guarded_void(error, [&] { usearch_core_save(index, path, error); });
 }
 
+// usearch_load, usearch_view and their two buffer forms catch exceptions but do not check the
+// serialized graph. Nothing in the extension calls them: every restore goes through
+// usearch_php_restore_index, which does. Keep it that way.
 void usearch_load(usearch_index_t index, char const *path, usearch_error_t *error)
 {
 	guarded_void(error, [&] { usearch_core_load(index, path, error); });
@@ -533,6 +538,201 @@ struct usearch_php_dense_layout {
 	size_t header_offset;
 };
 
+// The serialized proximity graph is read by the core as written: a neighbour slot past the node
+// table, a negative level or a neighbour list longer than its record is an out-of-bounds read the
+// first time the graph is walked. This checks the same bytes the core is about to use, in the order
+// it consumes them: the graph header, the array of node levels, then each node record. It never
+// throws, because the core calls it from a noexcept function; the one allocation uses nothrow new.
+// It rejects what the core would read out of bounds, not what is merely unusual: self-links,
+// duplicates and trailing bytes are left alone.
+struct usearch_php_graph_checker {
+	using slot_t = index_dense_t::compressed_slot_t;
+	using level_type = std::int16_t;
+	using count_type = std::uint32_t;
+	static constexpr size_t node_head_bytes = sizeof(index_dense_t::vector_key_t) + sizeof(level_type);
+	// A node's level is the logarithm of a uniform double, scaled by the connectivity, so even at
+	// connectivity 2 it stays near 60. The cap is far above that, and far below the 32767 where the
+	// core's own `level <= node.level()` loops wrap around and never end.
+	static constexpr level_type level_cap = 255;
+
+	usearch_php_graph_checker(std::uint64_t rows_in, size_t remaining_in) noexcept : rows(rows_in), remaining(remaining_in) {}
+
+	usearch_error_t error = nullptr;
+
+	bool done() const noexcept { return stage == stage_t::done; }
+
+	// The loader asks for an empty read when it cannot allocate a node; going on would leave a null
+	// node in the table. The same refusal serves the key-table probe.
+	bool refuse_out_of_memory() noexcept { return fail("Out of memory!"); }
+
+	// How many bytes the next call to feed() must carry; zero once the graph is complete.
+	size_t expected() const noexcept
+	{
+		switch (stage) {
+		case stage_t::header:
+			return sizeof(index_serialized_header_t);
+		case stage_t::levels:
+			return size * sizeof(level_type);
+		case stage_t::nodes:
+			return node_bytes(levels[next_node]);
+		case stage_t::done:
+			break;
+		}
+		return 0;
+	}
+
+	bool feed(void const *bytes, size_t count) noexcept
+	{
+		if (count != expected() || count == 0)
+			return fail("Index graph was read in an unexpected shape");
+		auto const *data = static_cast<std::uint8_t const *>(bytes);
+		switch (stage) {
+		case stage_t::header:
+			return feed_header(data);
+		case stage_t::levels:
+			return feed_levels(data, count);
+		case stage_t::nodes:
+			return feed_node(data);
+		case stage_t::done:
+			break;
+		}
+		return fail("Index graph has unexpected trailing reads");
+	}
+
+  private:
+	enum class stage_t { header,
+						 levels,
+						 nodes,
+						 done };
+
+	stage_t stage = stage_t::header;
+	std::uint64_t rows;
+	size_t remaining;
+	size_t size = 0;
+	size_t connectivity = 0;
+	size_t connectivity_base = 0;
+	size_t entry_slot = 0;
+	size_t next_node = 0;
+	level_type max_level = 0;
+	std::unique_ptr<level_type[]> levels;
+
+	bool fail(usearch_error_t message) noexcept
+	{
+		error = message;
+		return false;
+	}
+
+	size_t node_bytes(level_type level) const noexcept
+	{
+		return node_head_bytes + sizeof(count_type) + connectivity_base * sizeof(slot_t) +
+			   static_cast<size_t>(level) * (sizeof(count_type) + connectivity * sizeof(slot_t));
+	}
+
+	template <typename value_at>
+	static value_at load(std::uint8_t const *at) noexcept
+	{
+		value_at value;
+		std::memcpy(&value, at, sizeof(value));
+		return value;
+	}
+
+	bool feed_header(std::uint8_t const *data) noexcept
+	{
+		auto header = load<index_serialized_header_t>(data);
+		if (header.size != rows)
+			return fail("Index graph size does not match the number of vectors");
+		if (header.size == 0) {
+			stage = stage_t::done;
+			return true;
+		}
+
+		auto members = checked_size_from_u64(header.size);
+		auto wanted_connectivity = checked_size_from_u64(header.connectivity);
+		auto wanted_base = checked_size_from_u64(header.connectivity_base);
+		if (!members || !wanted_connectivity || !wanted_base)
+			return fail("Index graph is too large");
+		index_config_t config(wanted_connectivity.value, wanted_base.value);
+		unum::usearch::error_t invalid = config.validate();
+		if (invalid) {
+			(void)invalid.release();
+			return fail("Index graph connectivity is invalid");
+		}
+		if (header.max_level > static_cast<std::uint64_t>(level_cap) || header.entry_slot >= header.size)
+			return fail("Index graph entry point is invalid");
+
+		auto levels_bytes = checked_mul(members.value, sizeof(level_type));
+		auto levels_end = levels_bytes ? checked_add(sizeof(index_serialized_header_t), levels_bytes.value) : checked_size_overflow();
+		if (!levels_end || levels_end.value > remaining)
+			return fail("Index graph node levels exceed the available input");
+		levels.reset(new (std::nothrow) level_type[members.value]);
+		if (!levels)
+			return refuse_out_of_memory();
+
+		size = members.value;
+		connectivity = config.connectivity;
+		connectivity_base = config.connectivity_base;
+		entry_slot = static_cast<size_t>(header.entry_slot);
+		max_level = static_cast<level_type>(header.max_level);
+		stage = stage_t::levels;
+		return true;
+	}
+
+	bool feed_levels(std::uint8_t const *data, size_t count) noexcept
+	{
+		std::memcpy(levels.get(), data, count);
+		size_t level_sum = 0;
+		for (size_t i = 0; i != size; ++i) {
+			if (levels[i] < 0 || levels[i] > level_cap)
+				return fail("Index graph has an invalid node level");
+			level_sum += static_cast<size_t>(levels[i]);
+		}
+		if (levels[entry_slot] < max_level)
+			return fail("Index graph entry point is below its top level");
+
+		// Every node record, summed, must fit the input that follows the levels.
+		auto per_level = checked_mul_add(connectivity, sizeof(slot_t), sizeof(count_type));
+		auto base = checked_mul_add(connectivity_base, sizeof(slot_t), sizeof(count_type));
+		auto upper = per_level ? checked_mul(per_level.value, level_sum) : checked_size_overflow();
+		auto fixed = base ? checked_mul(size, base.value + node_head_bytes) : checked_size_overflow();
+		auto nodes = upper && fixed ? checked_add(upper.value, fixed.value) : checked_size_overflow();
+		auto used = nodes ? checked_add(sizeof(index_serialized_header_t) + count, nodes.value) : checked_size_overflow();
+		if (!used || used.value > remaining)
+			return fail("Index graph node records exceed the available input");
+
+		stage = stage_t::nodes;
+		return true;
+	}
+
+	bool feed_node(std::uint8_t const *data) noexcept
+	{
+		auto level = levels[next_node];
+		if (load<level_type>(data + sizeof(index_dense_t::vector_key_t)) != level)
+			return fail("Index graph node level does not match its record");
+
+		size_t cursor = node_head_bytes;
+		for (level_type at = 0; at <= level; ++at) {
+			size_t capacity = at == 0 ? connectivity_base : connectivity;
+			size_t listed = load<count_type>(data + cursor);
+			if (listed > capacity)
+				return fail("Index graph neighbour list is longer than its record");
+			for (size_t i = 0; i != listed; ++i) {
+				size_t slot = load<slot_t>(data + cursor + sizeof(count_type) + i * sizeof(slot_t));
+				if (slot >= size || (at > 0 && levels[slot] < at))
+					return fail("Index graph links to a missing node or level");
+			}
+			cursor += sizeof(count_type) + capacity * sizeof(slot_t);
+		}
+
+		if (++next_node == size)
+			stage = stage_t::done;
+		return true;
+	}
+};
+
+// Where the multi flag sits in the dense header: the 13 versioning bytes, four 1-byte kinds and
+// three 8-byte counters come first (see index_dense_head_t).
+static constexpr size_t offsetof_multi_flag = 13 + 4 + 3 * 8;
+
 template <typename read_at_t>
 static usearch_error_t usearch_php_check_dense_layout(size_t length, read_at_t &&read_at, usearch_php_dense_layout &layout)
 {
@@ -558,9 +758,19 @@ static usearch_error_t usearch_php_check_dense_layout(size_t length, read_at_t &
 	std::memcpy(normalized, layout.header, sizeof(normalized));
 	index_dense_head_t head{normalized};
 	fix_pre_2_10_metadata(head);
+	// The core makes these checks too, with the same messages. A view hands it the mapping only after
+	// the graph has been walked, so a file written with other key or slot widths would otherwise be
+	// reported as a corrupt graph there.
+	if (head.version_major != USEARCH_VERSION_MAJOR)
+		return "File format may be different, please rebuild";
+	if (head.kind_key != unum::usearch::scalar_kind<index_dense_t::vector_key_t>())
+		return "Key type doesn't match, consider rebuilding";
+	if (head.kind_compressed_slot != unum::usearch::scalar_kind<index_dense_t::compressed_slot_t>())
+		return "Slot type doesn't match, consider rebuilding";
 	auto dimensions = checked_size_from_u64(head.dimensions);
 	auto bits = bits_per_scalar(head.kind_scalar);
-	if (!dimensions || dimensions.value > static_cast<size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) ||
+	if (!dimensions || dimensions.value == 0 ||
+		dimensions.value > static_cast<size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) ||
 		bits == 0 || scalar_kind_to_c(head.kind_scalar) == usearch_scalar_unknown_k)
 		return "Index metadata has invalid vector dimensions or scalar kind";
 
@@ -568,6 +778,16 @@ static usearch_error_t usearch_php_check_dense_layout(size_t length, read_at_t &
 	auto width = bit_count ? checked_divide_round_up(bit_count.value, CHAR_BIT) : checked_size_overflow();
 	if (!width || width.value != columns)
 		return "Index vector row width does not match its dimensions and scalar kind";
+	// The constructor refuses a built-in metric that has no implementation for the scalar kind; a
+	// file can name one anyway, and the first search would call a null distance function.
+	if (index_dense_t::metric_t::builtin(dimensions.value, head.kind_metric, head.kind_scalar).missing())
+		return "Index metric does not support its scalar kind";
+	// Haversine reads a latitude and a longitude from every vector.
+	if (head.kind_metric == metric_kind_t::haversine_k && dimensions.value < 2)
+		return "Index metric needs at least 2 dimensions";
+	// A flag holding anything but 0 or 1 is not a valid bool for the core to read.
+	if (layout.header[offsetof_multi_flag] > 1)
+		return "Index metadata has an invalid multi flag";
 	return nullptr;
 }
 
@@ -580,11 +800,14 @@ static void usearch_php_load_checked(index_dense_t &index, size_t length, read_a
 		return;
 
 	size_t offset = 0;
+	size_t graph_start = layout.header_offset + sizeof(layout.header);
+	usearch_php_graph_checker graph(layout.dimensions[0], length - graph_start);
 	// Replay the validated prefix and metadata. A changed file cannot replace
-	// either one between preflight and allocation by the streamed loader.
+	// either one between preflight and allocation by the streamed loader. The graph is
+	// checked on the bytes the loader has just been handed, so it cannot change after the check.
 	auto result = index.load_from_stream([&](void *destination, size_t count) {
 		if (count == 0)
-			return true;
+			return offset < graph_start || graph.done() || graph.refuse_out_of_memory();
 		if (!destination || count > length - offset)
 			return false;
 
@@ -594,11 +817,25 @@ static void usearch_php_load_checked(index_dense_t &index, size_t length, read_a
 			std::memcpy(destination, layout.header, count);
 		else if (!read_at(offset, destination, count))
 			return false;
+		if (offset >= graph_start && !graph.feed(destination, count))
+			return false;
 		offset += count;
+		// With the last node read, the core builds its key table inside a noexcept function. Probe the
+		// allocation now, while the whole index is in memory, so a refusal can still be raised.
+		if (graph.done() && !key_table_allocatable(layout.dimensions[0]))
+			return graph.refuse_out_of_memory();
 		return true;
 	});
-	if (!result)
+	// A graph the checker refused is reported as such, whatever generic failure the loader raised.
+	if (graph.error) {
+		if (!result)
+			(void)result.error.release();
+		*error = graph.error;
+	} else if (!result) {
 		*error = result.error.release();
+	} else if (!graph.done()) {
+		*error = "Index graph was not fully validated";
+	}
 }
 
 static void usearch_php_restore_index_unguarded(usearch_index_t handle, char const *path, void const *buffer, size_t length, bool view,
@@ -653,6 +890,19 @@ static void usearch_php_restore_index_unguarded(usearch_index_t handle, char con
 	*error = usearch_php_check_dense_layout(input.size(), read_at, layout);
 	if (*error)
 		return;
+	// A view reads the graph in place, so check it in place before the core is handed the mapping.
+	size_t graph_start = layout.header_offset + sizeof(layout.header);
+	usearch_php_graph_checker graph(layout.dimensions[0], input.size() - graph_start);
+	for (size_t at = graph_start; !graph.done();) {
+		size_t wanted = graph.expected();
+		if (wanted > input.size() - at || !graph.feed(input.data() + at, wanted))
+			break;
+		at += wanted;
+	}
+	if (!graph.done()) {
+		*error = graph.error ? graph.error : "Index graph exceeds the available input";
+		return;
+	}
 	auto result = index.view(std::move(input));
 	if (!result)
 		*error = result.error.release();

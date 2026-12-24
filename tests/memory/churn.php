@@ -25,8 +25,9 @@ if ($tmp === false) {
 
 const ITERATIONS = 200;
 
-/* An index whose graph holds one damaged byte: it loads, and the next insertion makes the core throw
- * a C++ exception that the bridge must turn into Usearch\Exception without leaking. */
+/* An index whose graph holds one damaged byte, in the record of node 83 of 200. A load refuses it
+ * only after those first 83 nodes have been read into the replacement index, so refusing it must
+ * free that partial load. */
 mt_srand(11);
 $damagedOptions = ['dimensions' => 16, 'metric' => Metric::Cosine, 'connectivity' => 8];
 $damagedSource = new Index($damagedOptions);
@@ -276,16 +277,21 @@ for ($i = 0; $i < ITERATIONS; $i++) {
     }
     unset($bytes);
 
-    /* A native exception during a mutation raises, and the object still frees cleanly. */
-    $damaged = new Index($damagedOptions);
-    $damaged->loadBuffer($damagedBytes);
-    try {
-        $damaged->add(100001, array_fill(0, 16, 0.5));
-        fwrite(STDERR, "FAIL: the damaged index accepted an insertion\n");
-        exit(1);
-    } catch (\Usearch\Exception $e) {
+    /* A damaged graph is refused on both buffer entrances and the object still frees cleanly. */
+    foreach (['loadBuffer', 'viewBuffer'] as $entrance) {
+        $damaged = new Index($damagedOptions);
+        try {
+            $damaged->$entrance($damagedBytes);
+            fwrite(STDERR, "FAIL: $entrance accepted a damaged graph\n");
+            exit(1);
+        } catch (\Usearch\Exception $e) {
+            if (!str_starts_with($e->getMessage(), 'Index graph ')) {
+                fwrite(STDERR, "FAIL: unexpected refusal: " . $e->getMessage() . "\n");
+                exit(1);
+            }
+        }
+        unset($damaged);
     }
-    unset($damaged);
 
     unset($idx);
 }

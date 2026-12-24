@@ -18,7 +18,7 @@ index persistence, and runtime SIMD dispatch (AVX-512, AVX2, NEON, SVE).</descri
   <email>36526962+FojleRabbiRabib@users.noreply.github.com</email>
   <active>yes</active>
  </lead>
- <date>2026-12-22</date>
+ <date>2026-12-25</date>
  <time>12:00:00</time>
  <version>
   <release>0.3.0</release>
@@ -91,6 +91,9 @@ index persistence, and runtime SIMD dispatch (AVX-512, AVX2, NEON, SVE).</descri
    <file role="test" name="tests/memory/churn.php"/>
    <file role="test" name="tests/quality/recall.php"/>
    <file role="test" name="tests/quality/metrics.php"/>
+   <file role="test" name="tests/quality/interop.php"/>
+   <file role="test" name="tests/quality/interop_cpp.cpp"/>
+   <file role="test" name="tests/quality/graph-fuzz.php"/>
    <file role="test" name="tests/phpt/001-basic.phpt"/>
    <file role="test" name="tests/phpt/002-add-search.phpt"/>
    <file role="test" name="tests/phpt/003-persistence.phpt"/>
@@ -109,6 +112,12 @@ index persistence, and runtime SIMD dispatch (AVX-512, AVX2, NEON, SVE).</descri
    <file role="test" name="tests/phpt/016-custom-metric.phpt"/>
    <file role="test" name="tests/phpt/017-exact-search.phpt"/>
    <file role="test" name="tests/phpt/018-version-reporting.phpt"/>
+   <file role="test" name="tests/phpt/019-invalid-metric-kinds.phpt"/>
+   <file role="test" name="tests/phpt/020-custom-metric-persistence.phpt"/>
+   <file role="test" name="tests/phpt/021-serialized-vector-layout.phpt"/>
+   <file role="test" name="tests/phpt/022-index-contracts.phpt"/>
+   <file role="test" name="tests/phpt/023-native-exception-containment.phpt"/>
+   <file role="test" name="tests/phpt/024-haversine-width.phpt"/>
   </dir>
  </contents>
  <dependencies>
