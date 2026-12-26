@@ -58,8 +58,19 @@
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #endif
 
+// The core's one read-only open() maps an index for view(). Without close-on-exec, every process a
+// script starts would inherit that descriptor for as long as the view lives, so it is added for the
+// vendored sources only.
+#include <fcntl.h>
+static_assert(O_RDONLY == 0, "the read-only flag below is replaced, not extended");
+#pragma push_macro("O_RDONLY")
+#undef O_RDONLY
+#define O_RDONLY O_CLOEXEC
+
 // Pull in the C implementation from the pinned vendored USearch tree
 #include "c/lib.cpp"
+
+#pragma pop_macro("O_RDONLY")
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
@@ -106,8 +117,10 @@
 #undef usearch_exact_search
 #undef usearch_clear
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <limits>
 #include <memory>
@@ -230,11 +243,6 @@ void usearch_free(usearch_index_t index, usearch_error_t *error)
 size_t usearch_serialized_length(usearch_index_t index, usearch_error_t *error)
 {
 	return guarded<size_t>(error, 0, [&] { return usearch_core_serialized_length(index, error); });
-}
-
-void usearch_save(usearch_index_t index, char const *path, usearch_error_t *error)
-{
-	guarded_void(error, [&] { usearch_core_save(index, path, error); });
 }
 
 // usearch_load, usearch_view and their two buffer forms catch exceptions but do not check the
@@ -536,24 +544,44 @@ static serialization_result_t usearch_php_save_custom_stream(index_dense_t const
 	});
 }
 
+// The core's file writer discards what fclose() reports, so a last flush that failed (a full disk,
+// a quota, a file size limit) left a truncated index and no error. Both kinds of save own the file
+// here and check it.
+static void usearch_php_save_file(index_dense_t const &index, bool custom, char const *path, usearch_error_t *error)
+{
+	std::unique_ptr<std::FILE, int (*)(std::FILE *)> file(std::fopen(path, "wb"), &std::fclose);
+	if (!file) {
+		*error = std::strerror(errno);
+		return;
+	}
+	int failure = 0;
+	auto sink = [&](void const *bytes, size_t count) {
+		if (count == 0 || std::fwrite(bytes, count, 1, file.get()) == 1)
+			return true;
+		failure = errno;
+		return false;
+	};
+	serialization_result_t result = custom ? usearch_php_save_custom_stream(index, sink) : index.save_to_stream(sink);
+	if (std::fclose(file.release()) != 0 && failure == 0)
+		failure = errno;
+	if (failure != 0) {
+		result.error.release();
+		*error = std::strerror(failure);
+	} else if (!result) {
+		*error = result.error.release();
+	}
+}
+
+extern "C" void usearch_save(usearch_index_t index, char const *path, usearch_error_t *error)
+{
+	guarded_void(error, [&] { usearch_php_save_file(*static_cast<index_dense_t *>(index), false, path, error); });
+}
+
 static void usearch_php_save_custom_unguarded(usearch_index_t index, char const *path, void *buffer, size_t length, usearch_error_t *error)
 {
 	auto const &dense = *static_cast<index_dense_t *>(index);
 	if (path != nullptr) {
-		output_file_t file(path);
-		auto io = file.open_if_not();
-		if (!io) {
-			*error = io.error.release();
-			return;
-		}
-		auto result = usearch_php_save_custom_stream(dense, [&](void const *bytes, size_t count) {
-			io = file.write(bytes, count);
-			return !!io;
-		});
-		if (!result) {
-			*error = io ? result.error.release() : io.error.release();
-			result.error.release();
-		}
+		usearch_php_save_file(dense, true, path, error);
 		return;
 	}
 
@@ -879,6 +907,33 @@ static void usearch_php_load_checked(index_dense_t &index, size_t length, read_a
 	}
 }
 
+// The core's mapped file decides what to close by whether it was given a path, not by whether it
+// opened anything: destroyed after a failed open, it closes descriptor 0, which belongs to someone
+// else (stdin, or the FastCGI socket). A failed open holds no descriptor and no mapping, so such an
+// object is left undestroyed.
+struct usearch_php_view_input {
+	union {
+		memory_mapped_file_t file;
+	};
+	serialization_result_t opened;
+
+	usearch_php_view_input(char const *path, void const *buffer, size_t length) noexcept
+	{
+		if (path)
+			new (&file) memory_mapped_file_t(path);
+		else
+			new (&file) memory_mapped_file_t(const_cast<byte_t *>(static_cast<byte_t const *>(buffer)), length);
+		opened = file.open_if_not();
+	}
+	~usearch_php_view_input() noexcept
+	{
+		if (file)
+			file.~memory_mapped_file_t();
+	}
+	usearch_php_view_input(usearch_php_view_input const &) = delete;
+	usearch_php_view_input &operator=(usearch_php_view_input const &) = delete;
+};
+
 static void usearch_php_restore_index_unguarded(usearch_index_t handle, char const *path, void const *buffer, size_t length, bool view,
 												usearch_error_t *error)
 {
@@ -911,13 +966,12 @@ static void usearch_php_restore_index_unguarded(usearch_index_t handle, char con
 		return;
 	}
 
-	memory_mapped_file_t input = path ? memory_mapped_file_t(path)
-									  : memory_mapped_file_t(const_cast<byte_t *>(static_cast<byte_t const *>(buffer)), length);
-	auto opened = input.open_if_not();
-	if (!opened) {
-		*error = opened.error.release();
+	usearch_php_view_input mapping(path, buffer, length);
+	if (!mapping.opened) {
+		*error = mapping.opened.error.release();
 		return;
 	}
+	memory_mapped_file_t &input = mapping.file;
 	auto read_at = [&](size_t offset, void *destination, size_t count) {
 		std::memcpy(destination, input.data() + offset, count);
 		return true;

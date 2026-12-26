@@ -18,7 +18,7 @@ index persistence, and runtime SIMD dispatch (AVX-512, AVX2, NEON, SVE).</descri
   <email>36526962+FojleRabbiRabib@users.noreply.github.com</email>
   <active>yes</active>
  </lead>
- <date>2026-12-25</date>
+ <date>2026-12-26</date>
  <time>12:00:00</time>
  <version>
   <release>0.3.0</release>
@@ -118,6 +118,9 @@ index persistence, and runtime SIMD dispatch (AVX-512, AVX2, NEON, SVE).</descri
    <file role="test" name="tests/phpt/022-index-contracts.phpt"/>
    <file role="test" name="tests/phpt/023-native-exception-containment.phpt"/>
    <file role="test" name="tests/phpt/024-haversine-width.phpt"/>
+   <file role="test" name="tests/phpt/025-open-basedir.phpt"/>
+   <file role="test" name="tests/phpt/026-view-failure-keeps-descriptors.phpt"/>
+   <file role="test" name="tests/phpt/027-save-write-failure.phpt"/>
   </dir>
  </contents>
  <dependencies>

@@ -6,6 +6,7 @@
 
 #include "usearch_internal.h"
 #include "usearch_arginfo.h"
+#include "main/fopen_wrappers.h"
 
 zend_class_entry *usearch_ce_index;
 static zend_object_handlers usearch_index_handlers;
@@ -76,6 +77,32 @@ void *usearch_index_require_handle(usearch_index_object *intern)
 		return NULL;
 	}
 	return intern->handle;
+}
+
+/* The core opens paths itself, past PHP's own checks. Resolve the path against PHP's working
+ * directory and apply open_basedir to it, then hand the core that same string. Returns NULL with an
+ * exception raised when the path is refused; the caller frees the result. The check raises no
+ * warning: its text lists the allowed directories, and an error handler would run mid-method. */
+static char *usearch_checked_path(const char *path)
+{
+#ifndef ZTS
+	/* With nothing to enforce, the path goes to the core unchanged, so symlinks are followed live
+	 * rather than through PHP's realpath cache. A ZTS build still has to apply the virtual cwd. */
+	if (PG(open_basedir) == NULL || *PG(open_basedir) == '\0') {
+		return estrdup(path);
+	}
+#endif
+	char *resolved = expand_filepath(path, NULL);
+	if (resolved == NULL) {
+		usearch_throw("could not resolve the file path");
+		return NULL;
+	}
+	if (php_check_open_basedir_ex(resolved, 0) != 0) {
+		efree(resolved);
+		usearch_throw("open_basedir restriction in effect");
+		return NULL;
+	}
+	return resolved;
 }
 
 /* -------------------------------------------------------------------------
@@ -885,11 +912,17 @@ PHP_METHOD(Usearch_Index, save)
 		return;
 	}
 
-	if (intern->metric_binding == USEARCH_METRIC_BUILTIN) {
-		usearch_save((usearch_index_t)handle, path, &error);
-	} else {
-		usearch_php_save_custom((usearch_index_t)handle, path, NULL, 0, &error);
+	/* Saving truncates the destination, so the path is checked before anything opens it. */
+	char *checked = usearch_checked_path(path);
+	if (checked == NULL) {
+		return;
 	}
+	if (intern->metric_binding == USEARCH_METRIC_BUILTIN) {
+		usearch_save((usearch_index_t)handle, checked, &error);
+	} else {
+		usearch_php_save_custom((usearch_index_t)handle, checked, NULL, 0, &error);
+	}
+	efree(checked);
 	usearch_check_error(&error);
 }
 
@@ -1003,7 +1036,12 @@ PHP_METHOD(Usearch_Index, load)
 		return;
 	}
 
-	usearch_index_restore(intern, path, NULL, false);
+	char *checked = usearch_checked_path(path);
+	if (checked == NULL) {
+		return;
+	}
+	usearch_index_restore(intern, checked, NULL, false);
+	efree(checked);
 }
 
 PHP_METHOD(Usearch_Index, loadBuffer)
@@ -1046,7 +1084,12 @@ PHP_METHOD(Usearch_Index, view)
 		return;
 	}
 
-	usearch_index_restore(intern, path, NULL, true);
+	char *checked = usearch_checked_path(path);
+	if (checked == NULL) {
+		return;
+	}
+	usearch_index_restore(intern, checked, NULL, true);
+	efree(checked);
 }
 
 PHP_METHOD(Usearch_Index, viewBuffer)
@@ -1719,7 +1762,12 @@ PHP_METHOD(Usearch_Index, metadata)
 	ZEND_PARSE_PARAMETERS_END();
 
 	memset(&opts, 0, sizeof(opts));
-	usearch_metadata(path, &opts, &error);
+	char *checked = usearch_checked_path(path);
+	if (checked == NULL) {
+		return;
+	}
+	usearch_metadata(checked, &opts, &error);
+	efree(checked);
 	if (usearch_check_error(&error) == FAILURE) {
 		return;
 	}

@@ -7,7 +7,7 @@ Release tags carry the plain extension version (`v0.1.0`), prereleases append
 with a vendored USearch pin, recorded in the tag message, `php_usearch.h`, and
 the release notes. 0.1.0 vendored USearch 2.26.2.
 
-## 0.3.0 - 2026-12-25
+## 0.3.0 - 2026-12-26
 
 ### Added
 - Cross-language index-file interoperability gate: `tests/quality/interop.php` and its C++
@@ -119,6 +119,18 @@ the release notes. 0.1.0 vendored USearch 2.26.2.
   PHP the raw byte as a boolean, which could crash the process. They also refuse zero or
   out-of-range dimensions (a huge count came back negative), and `metadataBuffer()` now reports the
   same kinds as `metadata()` for a header written before USearch 2.10.
+- `save()`, `load()`, `view()` and `metadata()` now apply `open_basedir`, which they ignored, so a
+  script could read index files outside the allowed directories, and `save()` could create or
+  overwrite any file the PHP user can write. With a restriction in force, relative paths are
+  resolved against PHP's working directory, and a refused or unresolvable path raises
+  `Usearch\Exception`.
+- A `view()` that could not open its file closed file descriptor 0, which is standard input or a
+  FastCGI socket, and whatever PHP opened next in its place on the following failure.
+- `save()` reported success when the final write of the file failed (a full disk, a quota or a file
+  size limit) and left a truncated index. It now raises `Usearch\Exception` with the system's reason;
+  the incomplete file stays at the destination.
+- The file behind a `view()` is opened close-on-exec, so processes a script starts no longer inherit
+  its descriptor.
 - A new damaged-file gate, `tests/quality/graph-fuzz.php`, restores fixed-seed mutants of a saved
   index, and every metric against every scalar kind, in child processes and fails if any is killed.
 - A Haversine index created without `dimensions` stored empty vectors, so every search returned

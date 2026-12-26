@@ -8,7 +8,8 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Executes every *.phpt in tests/phpt/ against a specific PHP binary, checking
- * that the --EXPECTF-- block matches the output exactly. Usage:
+ * that the --EXPECTF-- block matches the output exactly. A case whose
+ * --SKIPIF-- block prints "skip <reason>" is reported and counted. Usage:
  *
  *   php tools/test-phpt.php [path-to-php-binary]
  *
@@ -45,6 +46,33 @@ function phpt_sections(string $body): array
 }
 
 /**
+ * Runs one section of a case as its own script against the built module.
+ *
+ * @return array{string, int} the whole output and the exit code
+ */
+function phpt_run(string $phpBinary, string $moduleDir, string $code): array
+{
+    $script = tempnam(sys_get_temp_dir(), 'usearch-phpt-');
+    if ($script === false) {
+        fwrite(STDERR, "FAIL: tempnam failed\n");
+        exit(1);
+    }
+    file_put_contents($script, $code);
+
+    $cmd = array_merge(
+        [$phpBinary, '-n', EXTENSION_FLAG, sprintf(EXTENSION_LINE, $moduleDir)],
+        array_map('escapeshellarg', [$script])
+    );
+    /* One process, both results. Running it twice would double every side
+     * effect in the case and could pair run 1's output with run 2's exit. */
+    $outputLines = [];
+    $exitCode = 0;
+    exec(implode(' ', $cmd) . ' 2>&1', $outputLines, $exitCode);
+    unlink($script);
+    return [implode("\n", $outputLines), $exitCode];
+}
+
+/**
  * @param string $phpBinary PHP binary to run the cases against.
  */
 function main(string $phpBinary): int
@@ -65,6 +93,7 @@ function main(string $phpBinary): int
 
     $passed = 0;
     $failed = 0;
+    $skipped = 0;
     foreach ($cases as $case) {
         $raw = file_get_contents($case);
         if ($raw === false) {
@@ -74,27 +103,26 @@ function main(string $phpBinary): int
         $sections = phpt_sections($raw);
         if (!isset($sections['FILE'], $sections['EXPECTF'])) {
             printf("SKIP %-52s missing FILE or EXPECTF section\n", basename($case));
+            $skipped++;
             continue;
         }
 
-        $script = tempnam(sys_get_temp_dir(), 'usearch-phpt-');
-        if ($script === false) {
-            fwrite(STDERR, "FAIL: tempnam failed\n");
-            return 1;
+        if (isset($sections['SKIPIF'])) {
+            [$reason, $skipExit] = phpt_run($phpBinary, $moduleDir, $sections['SKIPIF']);
+            if ($skipExit === 0 && str_starts_with($reason, 'skip')) {
+                printf("SKIP %-52s %s\n", basename($case), trim(substr($reason, 4)));
+                $skipped++;
+                continue;
+            }
+            /* A section that prints anything else, or dies, must not hide the case. */
+            if ($skipExit !== 0 || $reason !== '') {
+                $failed++;
+                printf("FAIL %-52s (SKIPIF, exit %d)\n%s\n", basename($case), $skipExit, $reason);
+                continue;
+            }
         }
-        file_put_contents($script, $sections['FILE']);
 
-        $cmd = array_merge(
-            [$phpBinary, '-n', EXTENSION_FLAG, sprintf(EXTENSION_LINE, $moduleDir)],
-            array_map('escapeshellarg', [$script])
-        );
-        $cmdLine = implode(' ', $cmd);
-        /* One process, both results. Running it twice would double every side
-         * effect in the case and could pair run 1's output with run 2's exit. */
-        $outputLines = [];
-        $exitCode = 0;
-        exec($cmdLine . ' 2>&1', $outputLines, $exitCode);
-        $output = implode("\n", $outputLines);
+        [$output, $exitCode] = phpt_run($phpBinary, $moduleDir, $sections['FILE']);
 
         $expected = rtrim($sections['EXPECTF'], "\n");
         /* The expectation covers the whole output: no multiline anchors, and
@@ -113,7 +141,6 @@ function main(string $phpBinary): int
         ) . '$/s';
 
         $ok = preg_match($expectedRe, rtrim($output, "\n")) === 1 && $exitCode === 0;
-        unlink($script);
 
         if ($ok) {
             $passed++;
@@ -126,7 +153,7 @@ function main(string $phpBinary): int
         }
     }
 
-    printf("\n%d passed, %d failed\n", $passed, $failed);
+    printf("\n%d passed, %d failed, %d skipped\n", $passed, $failed, $skipped);
     return $failed === 0 ? 0 : 1;
 }
 
