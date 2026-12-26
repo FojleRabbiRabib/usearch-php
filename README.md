@@ -24,7 +24,7 @@ foreach ($index->search($query, 5) as $row) {
 
 ## Why this exists
 
-PHP had **zero** native vector-search extensions. Every embEDDINGS workload had to either run an
+PHP had **zero** native vector-search extensions. Every embeddings workload had to either run an
 external vector database (Qdrant, Milvus, pgvector, Pinecone), use an FFI wrapper that needs
 `ffi.enable=true` and a system-installed library, or take a per-call process penalty.
 
@@ -42,7 +42,7 @@ external vector database (Qdrant, Milvus, pgvector, Pinecone), use an FFI wrappe
 
 ## Benchmarks
 
-Measured on PHP 8.3, x86_64 Linux (AVX2 host), Cosine, F32, single-threaded queries. Full
+Measured on PHP 8.3, x86_64 Linux (AVX-512 host), Cosine, F32, single-threaded queries. Full
 methodology, corpora, and reproduction steps in [docs/benchmarks.md](docs/benchmarks.md) —
 vector-search throughput is corpus-dependent, so every number there names its data.
 
@@ -92,6 +92,21 @@ prebuilt asset matches:
 pie install usearch-php/usearch
 ```
 
+### Package repository (apt and dnf)
+
+One signed repository serves the extension through the system package manager and keeps it
+current with normal upgrades — after a one-time setup, `apt install` or `dnf install` works:
+
+```bash
+curl -fsSL https://pkg.rabib.me/setup.sh | sudo bash
+sudo apt install php8.3-usearch      # Debian/Ubuntu (php8.4-, php8.5- likewise)
+sudo dnf install php-usearch         # EL/Fedora, distribution PHP (php83-php-usearch: Remi versioned)
+```
+
+Supported: Ubuntu 22.04/24.04/26.04, Debian 12/13, EL 8/9/10, Fedora 44 — amd64 and arm64.
+Manual flow, key-fingerprint check, and package verification: [docs/installation.md](docs/installation.md)
+and [docs/security.md](docs/security.md).
+
 ### Prebuilt
 
 Download the assets for your PHP ABI from the
@@ -105,8 +120,13 @@ build, `SHA256SUMS`, and cosign signature bundles. Verify, then add it to your
 ```bash
 sha256sum -c SHA256SUMS
 cosign verify-blob --bundle usearch-php8.3-linux-x86_64.so.bundle \
+    --certificate-identity \
+    https://github.com/FojleRabbiRabib/usearch-php/.github/workflows/release.yml@refs/tags/<tag> \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
     usearch-php8.3-linux-x86_64.so
 ```
+
+The identity pins the exact release workflow and tag, so a bundle signed anywhere else fails.
 
 ```ini
 extension=/path/to/usearch-php8.3-linux-x86_64.so
@@ -129,14 +149,15 @@ See [docs/installation.md](docs/installation.md) for the glibc floor and platfor
 
 - **[docs/usage.md](docs/usage.md)** — complete API reference, metric spaces, quantization formats,
   failure modes.
-- **[docs/installation.md](docs/installation.md)** — PIE, source build, prebuilt binaries.
+- **[docs/installation.md](docs/installation.md)** — the signed apt/dnf repository, PIE, source
+  build, prebuilt binaries.
 - **[docs/security.md](docs/security.md)** — threat model and safe handling of untrusted index files.
 
 ---
 
 ## Requirements
 
-- PHP 8.3, 8.4, or 8.5 (NTS or ZTS)
+- PHP 8.3, 8.4, or 8.5 (NTS)
 - 64-bit Linux or macOS
 - For source builds: a C++17 compiler
 

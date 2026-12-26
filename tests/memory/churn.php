@@ -25,6 +25,48 @@ if ($tmp === false) {
 
 const ITERATIONS = 200;
 
+/* An index whose graph holds one damaged byte, in the record of node 83 of 200. A load refuses it
+ * only after those first 83 nodes have been read into the replacement index, so refusing it must
+ * free that partial load. */
+mt_srand(11);
+$damagedOptions = ['dimensions' => 16, 'metric' => Metric::Cosine, 'connectivity' => 8];
+$damagedSource = new Index($damagedOptions);
+for ($k = 1; $k <= 200; $k++) {
+    $row = [];
+    for ($d = 0; $d < 16; $d++) {
+        $row[] = mt_rand(0, 1000) / 1000.0;
+    }
+    $damagedSource->add($k, $row);
+}
+$damagedBytes = $damagedSource->saveBuffer();
+/* Node levels, and so every offset after them, differ from one machine to another: locate node 83 by
+ * reading the file. The graph follows the vector matrix and the 64-byte dense header: a 40-byte
+ * header, one u16 level per node, then the records. */
+$fields = static function (string $format, int $offset) use ($damagedBytes): array {
+    $values = unpack($format, $damagedBytes, $offset);
+    if ($values === false) {
+        fwrite(STDERR, "FAIL: the damaged-graph fixture is too short to read\n");
+        exit(1);
+    }
+    return array_values($values);
+};
+[$rows, $columns] = $fields('V2', 0);
+$graph = 8 + $rows * $columns + 64;
+[$size, $connectivity, $connectivityBase] = $fields('P3', $graph);
+$levels = $fields('v' . $size, $graph + 40);
+$record = $graph + 40 + 2 * $size;
+for ($slot = 0; $slot < 83; ++$slot) {
+    $record += 10 + 4 + 4 * $connectivityBase + $levels[$slot] * (4 + 4 * $connectivity);
+}
+/* The high byte of the level stored in that record. */
+$damagedAt = $record + 9;
+if ($rows !== 200 || $size !== 200 || $damagedBytes[$damagedAt] !== "\x00") {
+    fwrite(STDERR, "FAIL: the damaged-graph fixture moved (length " . strlen($damagedBytes) . ")\n");
+    exit(1);
+}
+$damagedBytes[$damagedAt] = "\x92";
+unset($damagedSource, $row, $levels, $fields);
+
 for ($i = 0; $i < ITERATIONS; $i++) {
     $idx = new Index([
         'dimensions' => 8,
@@ -187,6 +229,43 @@ for ($i = 0; $i < ITERATIONS; $i++) {
     } catch (\ValueError $e) {
     }
 
+    /* A refused second construction must allocate nothing, and neither may
+     * the refused option values and metric/storage pairs. */
+    try {
+        $idx->__construct(['dimensions' => 8]);
+    } catch (\Error $e) {
+    }
+    foreach (
+        [
+            ['dimensions' => 8, 'multi' => 'false'],
+            ['dimensions' => 8, 'metric' => Metric::Hamming],
+        ] as $refused
+    ) {
+        try {
+            new Index($refused);
+        } catch (\ValueError $e) {
+        }
+    }
+    try {
+        $idx->changeMetric(Metric::Sorensen);
+    } catch (\ValueError $e) {
+    }
+
+    /* A labelled custom metric on quantized storage, measured and re-entered. */
+    $half = new Index(['dimensions' => 8, 'quantization' => Scalar::F16]);
+    $half->changeMetric(static fn (string $a, string $b): float => 0.5, Metric::Cosine);
+    $half->distance($query, $query);
+    $half->changeMetric(static function (string $a, string $b) use ($half, $query): float {
+        $half->distance($query, $query);
+        return 0.5;
+    });
+    try {
+        $half->distance($query, $query);
+    } catch (\Usearch\Exception $e) {
+    }
+    $half->changeMetric(Metric::Cosine);
+    unset($half);
+
     /* An empty index: search returns no rows without allocating a result set. */
     $blank = new Index(['dimensions' => 8]);
     $blank->search($query, 10);
@@ -218,6 +297,22 @@ for ($i = 0; $i < ITERATIONS; $i++) {
         unset($victim);
     }
     unset($bytes);
+
+    /* A damaged graph is refused on both buffer entrances and the object still frees cleanly. */
+    foreach (['loadBuffer', 'viewBuffer'] as $entrance) {
+        $damaged = new Index($damagedOptions);
+        try {
+            $damaged->$entrance($damagedBytes);
+            fwrite(STDERR, "FAIL: $entrance accepted a damaged graph\n");
+            exit(1);
+        } catch (\Usearch\Exception $e) {
+            if ($e->getMessage() !== 'Index graph node level does not match its record') {
+                fwrite(STDERR, "FAIL: unexpected refusal: " . $e->getMessage() . "\n");
+                exit(1);
+            }
+        }
+        unset($damaged);
+    }
 
     unset($idx);
 }

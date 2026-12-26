@@ -13,6 +13,12 @@ extern "C" {
 
 #include "usearch.h"
 
+usearch_index_t usearch_php_empty_index(void);
+void usearch_php_restore_index(usearch_index_t handle, char const *path, void const *buffer, size_t length,
+							   bool view, usearch_error_t *error);
+void usearch_php_index_kinds(usearch_index_t index, usearch_metric_kind_t *metric, usearch_scalar_kind_t *scalar);
+void usearch_php_save_custom(usearch_index_t index, char const *path, void *buffer, size_t length, usearch_error_t *error);
+
 /**
  * Number of bytes a vector of `dimensions` values occupies in the given scalar
  * format. Needed because the formats are not a fixed stride: the bit-packed
@@ -53,6 +59,15 @@ int usearch_php_quantize(void const *from, size_t dimensions, int scalar_kind, v
  * Returns 0 on success, -1 if the handle is unusable.
  */
 int usearch_php_index_distance(usearch_index_t index, void const *a, void const *b, double *out);
+
+/**
+ * Releases the C++ runtime's one-time allocations when the runtime is linked into
+ * this module (libstdc++ keeps an emergency exception pool that no destructor
+ * frees, so it would be reported as lost once the module is unloaded). A no-op
+ * when the runtime is shared with the host process. Call once, at module shutdown,
+ * after the last use of the native core.
+ */
+void usearch_php_runtime_release(void);
 
 #ifdef __cplusplus
 }

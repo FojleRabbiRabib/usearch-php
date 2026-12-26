@@ -18,6 +18,7 @@
 - [ ] Memory churn gate passes with 0 leaks under Valgrind
 - [ ] Search recall quality gate passes (`tests/quality/recall.php`)
 - [ ] Cross-language interop gate passes (`tests/quality/interop.php`)
+- [ ] Damaged-file gate passes (`tests/quality/graph-fuzz.php`)
 - [ ] Benchmark regression ratchet passes (`tools/benchmark.php ratchet`)
 - [ ] C/C++ formatting matches `.clang-format` (zero violations)
 - [ ] Static analysis passes (`vendor/bin/phpcs` and `vendor/bin/phpstan analyse`)

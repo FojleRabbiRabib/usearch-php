@@ -12,8 +12,9 @@
 extern zend_module_entry usearch_module_entry;
 #define phpext_usearch_ptr &usearch_module_entry
 
-/* Packaging version: plain semver, valid in package.xml and version_compare. */
-#define PHP_USEARCH_VERSION "0.2.0"
+/* Release version: semver, with a -rc.N suffix on prereleases; release and rc
+ * tags must match it, while a rehearsal tag carries no version. */
+#define PHP_USEARCH_VERSION "0.3.0"
 #define PHP_USEARCH_EXTNAME "usearch"
 
 /* The vendored upstream pin, surfaced by Usearch\Index::version(). */
@@ -28,6 +29,12 @@ extern zend_class_entry *usearch_ce_index;
 extern zend_class_entry *usearch_ce_exception;
 extern zend_class_entry *usearch_ce_metric;
 extern zend_class_entry *usearch_ce_scalar;
+
+typedef enum {
+	USEARCH_METRIC_BUILTIN,
+	USEARCH_METRIC_CUSTOM_READY,
+	USEARCH_METRIC_CUSTOM_PENDING
+} usearch_metric_binding;
 
 /* The live index handle. usearch_index_t is an opaque void* owned by the core.
  * read_only is set on indexes opened via view() to prevent SIGSEGV on mmap.
@@ -49,6 +56,7 @@ typedef struct _usearch_index_object {
 	bool read_only;
 	bool searching;
 	bool computing_metric;
+	usearch_metric_binding metric_binding;
 	zend_long metric_kind;
 	zend_long scalar_kind;
 	zend_long threads_add;

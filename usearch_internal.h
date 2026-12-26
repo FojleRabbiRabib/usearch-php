@@ -44,19 +44,22 @@ void usearch_vector_out(const float *data, size_t dimensions, zval *return_value
 
 /* Resolve the enum-or-int argument to a Metric / Scalar case value. */
 zend_result usearch_metric_from_zval(zval *zv, zend_long *out);
+/* Validate a decoded kind; allow_unknown is reserved for custom callback labels. */
+zend_result usearch_validate_metric_kind(zend_long value, bool allow_unknown);
+/* The four bit-set metrics exist only over B1 storage. */
+bool usearch_metric_is_bit_set(zend_long metric);
+zend_result usearch_validate_metric_scalar(zend_long metric, zend_long scalar);
 zend_result usearch_scalar_from_zval(zval *zv, zend_long *out);
 
-/* Haversine is the one metric upstream allows to be created without an explicit
- * `dimensions`, because the width is implied by the coordinates. Every
- * marshalling path needs the width the vectors actually have, not the reported
- * 0, so resolve it here rather than at each call site. */
-static zend_always_inline size_t usearch_effective_dims(void *handle, zend_long metric_kind, usearch_error_t *error)
+/* Haversine reads a latitude and a longitude from every vector, so fewer than two scalars per vector
+ * is a read past the end of it. More than two is not unsafe and is left alone. */
+static zend_always_inline zend_result usearch_validate_metric_dims(zend_long metric, size_t dims)
 {
-	size_t dims = usearch_dimensions((usearch_index_t)handle, error);
-	if (dims == 0 && metric_kind == (zend_long)usearch_metric_haversine_k) {
-		return 2;
+	if (metric == (zend_long)usearch_metric_haversine_k && dims < 2) {
+		zend_throw_error(zend_ce_value_error, "haversine needs at least 2 dimensions (latitude and longitude)");
+		return FAILURE;
 	}
-	return dims;
+	return SUCCESS;
 }
 
 #endif /* USEARCH_INTERNAL_H */

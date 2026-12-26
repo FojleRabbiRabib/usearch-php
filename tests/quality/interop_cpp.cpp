@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -37,6 +38,7 @@ static TestCaseConfig const kConfigs[] = {
 	{"l2_f32_64", metric_kind_t::l2sq_k, scalar_kind_t::f32_k, 64, 500, 20, false},
 	{"ip_f32_256", metric_kind_t::ip_k, scalar_kind_t::f32_k, 256, 500, 20, false},
 	{"cos_f16_128", metric_kind_t::cos_k, scalar_kind_t::f16_k, 128, 500, 20, false},
+	{"cos_bf16_128", metric_kind_t::cos_k, scalar_kind_t::bf16_k, 128, 500, 20, false},
 	{"cos_i8_128", metric_kind_t::cos_k, scalar_kind_t::i8_k, 128, 500, 20, false},
 	{"hamming_b1_256", metric_kind_t::hamming_k, scalar_kind_t::b1x8_k, 256, 500, 20, false},
 	{"haversine_f32_2", metric_kind_t::haversine_k, scalar_kind_t::f32_k, 2, 200, 10, false},
@@ -75,12 +77,15 @@ static void generateVector(std::uint32_t &state, std::vector<float> &vec, std::s
 	}
 }
 
+// How far two BF16 cosine distances may differ and still count as a tie.
+static constexpr double kBf16Tie = 0.002;
+
 static double allowedTolerance(scalar_kind_t s_kind, metric_kind_t m_kind)
 {
 	if (s_kind == scalar_kind_t::b1x8_k || m_kind == metric_kind_t::hamming_k) {
 		return 0.0;
 	}
-	if (s_kind == scalar_kind_t::i8_k) {
+	if (s_kind == scalar_kind_t::i8_k || s_kind == scalar_kind_t::bf16_k) {
 		return 0.02;
 	}
 	if (s_kind == scalar_kind_t::f16_k) {
@@ -245,6 +250,57 @@ static int actionValidate(TestCaseConfig const &cfg, std::string const &index_pa
 			std::cerr << "FAIL: match count mismatch: exp=" << exp_count << " load=" << load_matches.size()
 					  << " view=" << view_matches.size() << std::endl;
 			return 1;
+		}
+
+		// BF16 needs a tie rule: this helper converts and measures with portable
+		// code while the module dispatches NumKong kernels, so the two disagree
+		// by up to 6.5e-4 on these vectors and near-equal neighbours swap. All
+		// of the following must agree within kBf16Tie: the distance at each
+		// rank, each recorded key's own distance, and any key entering or
+		// leaving the list must sit that close to the k-th distance.
+		if (cfg.scalar == scalar_kind_t::bf16_k && exp_count > 0) {
+			double const boundary = exp_dists.back();
+			auto check_rows = [&](auto const &matches, char const *which) -> bool {
+				std::vector<u_key_t> got_keys;
+				for (std::size_t i = 0; i < matches.size(); ++i) {
+					u_key_t const key = matches[i].member.key;
+					if (std::find(got_keys.begin(), got_keys.end(), key) != got_keys.end()) {
+						std::cerr << "FAIL: duplicate key (" << which << ") for query " << qidx_str << ": " << key
+								  << std::endl;
+						return false;
+					}
+					got_keys.push_back(key);
+
+					double ref = boundary;
+					for (std::size_t e = 0; e < exp_count; ++e) {
+						if (exp_keys[e] == key) {
+							ref = exp_dists[e];
+							break;
+						}
+					}
+					double const got = static_cast<double>(matches[i].distance);
+					if (std::abs(got - exp_dists[i]) > kBf16Tie || std::abs(got - ref) > kBf16Tie) {
+						std::cerr << "FAIL: ranking mismatch (" << which << ") for query " << qidx_str << " at " << i
+								  << ": key " << key << " got=" << got << " rank_exp=" << exp_dists[i]
+								  << " key_exp=" << ref << " tie=" << kBf16Tie << std::endl;
+						return false;
+					}
+				}
+				for (std::size_t e = 0; e < exp_count; ++e) {
+					bool present = std::find(got_keys.begin(), got_keys.end(), exp_keys[e]) != got_keys.end();
+					if (!present && std::abs(exp_dists[e] - boundary) > kBf16Tie) {
+						std::cerr << "FAIL: key set mismatch (" << which << ") for query " << qidx_str
+								  << ": missing " << exp_keys[e] << " at distance " << exp_dists[e]
+								  << " vs boundary " << boundary << std::endl;
+						return false;
+					}
+				}
+				return true;
+			};
+			if (!check_rows(load_matches, "load") || !check_rows(view_matches, "view")) {
+				return 1;
+			}
+			continue;
 		}
 
 		for (std::size_t m = 0; m < exp_count; ++m) {

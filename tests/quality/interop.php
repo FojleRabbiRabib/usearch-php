@@ -22,8 +22,11 @@ use Usearch\Index;
 use Usearch\Metric;
 use Usearch\Scalar;
 
+/** How far two BF16 cosine distances may differ and still count as a tie. */
+const BF16_TIE = 0.002;
+
 /**
- * Return all 9 test case configurations matching interop_cpp.cpp.
+ * Return all test case configurations matching interop_cpp.cpp.
  *
  * @return list<array{
  *     name: string,
@@ -69,6 +72,15 @@ function getInteropCases(): array
             'name' => 'cos_f16_128',
             'metric' => Metric::Cosine,
             'scalar' => Scalar::F16,
+            'dimensions' => 128,
+            'count' => 500,
+            'queries' => 20,
+            'hasRemovals' => false,
+        ],
+        [
+            'name' => 'cos_bf16_128',
+            'metric' => Metric::Cosine,
+            'scalar' => Scalar::BF16,
             'dimensions' => 128,
             'count' => 500,
             'queries' => 20,
@@ -152,13 +164,59 @@ function allowedTolerance(Scalar $scalar, Metric $metric): float
     if ($scalar === Scalar::B1 || $metric === Metric::Hamming) {
         return 0.0;
     }
-    if ($scalar === Scalar::I8) {
+    if ($scalar === Scalar::I8 || $scalar === Scalar::BF16) {
         return 0.02;
     }
     if ($scalar === Scalar::F16) {
         return 0.005;
     }
     return 0.0002;
+}
+
+/**
+ * Checks BF16 search rows against the recorded ranking.
+ *
+ * BF16 needs a tie rule: the reference helper converts and measures with
+ * portable code while the module dispatches NumKong kernels, so the two
+ * disagree by up to 6.5e-4 on these vectors and near-equal neighbours swap.
+ * All of the following must agree within BF16_TIE: the distance at each rank,
+ * each recorded key's own distance, and any key entering or leaving the list
+ * must sit that close to the k-th distance.
+ *
+ * @param array{keys: list<int>, dists: list<float>} $exp
+ * @param array<array{key: int, distance: float}> $rows
+ */
+function assertBf16Rows(array $exp, array $rows, string $context): void
+{
+    if ($exp['keys'] === []) {
+        return;
+    }
+
+    $recorded = array_combine($exp['keys'], $exp['dists']);
+    $boundary = $exp['dists'][count($exp['dists']) - 1];
+    $gotKeys = [];
+    foreach (array_values($rows) as $rank => $row) {
+        if (in_array($row['key'], $gotKeys, true)) {
+            throw new RuntimeException("{$context}: duplicate key {$row['key']}");
+        }
+        $gotKeys[] = $row['key'];
+
+        $keyExp = $recorded[$row['key']] ?? $boundary;
+        if (abs($row['distance'] - $exp['dists'][$rank]) > BF16_TIE || abs($row['distance'] - $keyExp) > BF16_TIE) {
+            throw new RuntimeException(
+                "{$context}: ranking mismatch at {$rank}: key={$row['key']} got={$row['distance']} " .
+                "rank_exp={$exp['dists'][$rank]} key_exp={$keyExp} tie=" . BF16_TIE
+            );
+        }
+    }
+
+    foreach ($recorded as $key => $dist) {
+        if (!in_array($key, $gotKeys, true) && abs($dist - $boundary) > BF16_TIE) {
+            throw new RuntimeException(
+                "{$context}: key set mismatch: missing key {$key} at distance {$dist} vs boundary {$boundary}"
+            );
+        }
+    }
 }
 
 /**
@@ -251,6 +309,9 @@ function ensureCppHelper(string $tempDir): string
         $src,
         '-o',
         $bin,
+        // No-op where glibc >= 2.34 folds pthread into libc, but the EL8
+        // toolchains this project releases on still keep the separate archive.
+        '-lpthread',
     ];
     runHelper($cmd);
 
@@ -425,6 +486,12 @@ try {
 
             if (count($resLoad) !== count($exp['keys']) || count($resView) !== count($exp['keys'])) {
                 throw new RuntimeException("Query count mismatch in {$case['name']} q={$q}");
+            }
+
+            if ($case['scalar'] === Scalar::BF16) {
+                assertBf16Rows($exp, $resLoad, "C++->PHP load {$case['name']} q={$q}");
+                assertBf16Rows($exp, $resView, "C++->PHP view {$case['name']} q={$q}");
+                continue;
             }
 
             for ($m = 0; $m < count($exp['keys']); ++$m) {
